@@ -10,21 +10,21 @@
   --text-2xs: 0.6875rem;
   --text-2xs--line-height: 1rem;
 
-  --color-canvas: #0b0d10;
-  --color-surface: #12151a;
-  --color-raised: #1a1e24;
-  --color-raised-hover: #242932;
-  --color-line: #22262d;
-  --color-line-strong: #323840;
+  --color-canvas: oklch(0.16 0.008 260);
+  --color-surface: oklch(0.20 0.011 260);
+  --color-raised: oklch(0.24 0.014 260);
+  --color-raised-hover: oklch(0.28 0.018 260);
+  --color-line: rgb(255 255 255 / 0.08);
+  --color-line-strong: rgb(255 255 255 / 0.15);
 
-  --color-ink: #eef0f3;
-  --color-ink-soft: #cbcfd6;
-  --color-ink-muted: #a5abb4;
-  --color-ink-subtle: #8d939d;
-  --color-ink-faint: #5c626c;
+  --color-ink: oklch(0.955 0.005 260);
+  --color-ink-soft: oklch(0.855 0.011 260);
+  --color-ink-muted: oklch(0.74 0.015 260);
+  --color-ink-subtle: oklch(0.66 0.016 260);
+  --color-ink-faint: oklch(0.50 0.018 260);
 
-  --color-up: #38c785;
-  --color-down: #f2606f;
+  --color-up: oklch(0.70 0.145 158);
+  --color-down: oklch(0.70 0.17 17);
 
   --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
 }
@@ -48,7 +48,7 @@ body {
 }
 
 ::selection {
-  background: color-mix(in srgb, var(--color-ink) 22%, transparent);
+  background: color-mix(in oklch, var(--color-ink) 22%, transparent);
   color: var(--color-ink);
 }
 
@@ -124,10 +124,10 @@ input[type="search"]::-webkit-search-cancel-button {
   to { stroke-dasharray: 1; stroke-dashoffset: 0; }
 }
 @keyframes tick-up {
-  from { background-color: color-mix(in srgb, var(--color-up) 30%, transparent); }
+  from { background-color: color-mix(in oklch, var(--color-up) 30%, transparent); }
 }
 @keyframes tick-down {
-  from { background-color: color-mix(in srgb, var(--color-down) 30%, transparent); }
+  from { background-color: color-mix(in oklch, var(--color-down) 30%, transparent); }
 }
 
 .enter-fade { animation: fade-in 200ms var(--ease-out-quart); }

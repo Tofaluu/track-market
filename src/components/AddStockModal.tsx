@@ -88,7 +88,7 @@ function AddStockDialog({ onClose }: { onClose: () => void }) {
 
   return (
     <Dialog onClose={handleClose} labelledBy="add-stock-title" width="max-w-xl">
-      <div class="flex max-h-[85vh] flex-col">
+      <div class="flex max-h-[85dvh] flex-col">
         <DialogHeader
           id="add-stock-title"
           title="Add a stock"

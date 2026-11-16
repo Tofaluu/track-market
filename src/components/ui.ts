@@ -21,7 +21,7 @@ export const input =
 /** Segmented control: container + item (pass `active` for the selected one). */
 export const segmented = "flex items-center rounded-md border border-line bg-canvas p-0.5";
 export const segment = (active: boolean) =>
-  `flex cursor-pointer items-center justify-center gap-1.5 rounded-[5px] px-2.5 text-xs font-medium transition-colors ${
+  `flex cursor-pointer items-center justify-center gap-1.5 rounded-[4px] px-2.5 text-xs font-medium transition-colors ${
     active ? "bg-raised-hover text-ink" : "text-ink-subtle hover:text-ink"
   }`;
 
