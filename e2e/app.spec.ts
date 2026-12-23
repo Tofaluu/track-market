@@ -378,10 +378,35 @@ test("a company that was bought out keeps the profit the file shows", async ({ p
   await page.getByRole("button", { name: "USD", exact: true }).click();
   await page.getByRole("button", { name: "Import my trades" }).click();
   await page.getByLabel("Trades as CSV").fill("Date,Symbol,Action,Quantity,Price,Currency\n2026-03-04,VMW,Buy,10,118,USD\n2026-09-02,VMW,Sell,10,150,USD\n2026-10-01,KO,Buy,1,95,USD");
-  await page.route(/\/chart\/VMW/, (route) => route.fulfill({ json: { chart: { result: null } } }));
+  await page.route(/\/chart\/VMW/, (route) => route.fulfill({ status: 404, json: { chart: { result: null } } }));
   await page.getByRole("button", { name: "Read trades" }).click();
   await page.getByRole("button", { name: "Import", exact: true }).click();
   const row = page.getByRole("row", { name: /VMW/ });
   await expect(row).toContainText("Not listed any more");
   await expect(row).toContainText("+$320.00");
+});
+
+test("a request that fails during an import doesn't make a company disappear", async ({ page }) => {
+  await openApp(page);
+  await page.getByRole("button", { name: "Import my trades" }).click();
+  await page.getByLabel("Trades as CSV").fill("Date,Symbol,Action,Quantity,Price,Currency\n2026-03-04,PEP,Buy,10,118,USD\n2026-09-02,PEP,Sell,10,150,USD\n2026-10-01,KO,Buy,1,95,USD");
+  await page.route(/\/chart\/PEP/, (route) => route.fulfill({ status: 429, body: "Too Many Requests" }));
+  await page.getByRole("button", { name: "Read trades" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("PEP (Yahoo Finance didn’t answer");
+  await expect(dialog).not.toContainText("Not listed any more");
+});
+
+test("shares imported with today's date can be sold today", async ({ page }) => {
+  await openApp(page);
+  await page.clock.setFixedTime(new Date("2026-12-22T16:00:00Z"));
+  await page.getByRole("button", { name: "Import my trades" }).click();
+  await page.getByLabel("Trades as CSV").fill("Date,Symbol,Action,Quantity,Currency\n2026-12-22,NVDA,Buy,10,USD");
+  await page.getByRole("button", { name: "Read trades" }).click();
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  await page.goto("/#/NVDA");
+  await page.getByRole("button", { name: "Trade", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Sell", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: /^Sell 1 / }).click();
+  await expect(page.getByText(/^Sold/).first()).toBeVisible();
 });

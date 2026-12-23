@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fetchDailyCloses, fetchHeadlines, fetchPriceChart, fetchQuote, formatYahooSymbol, partsOfSplit, searchListings } from "./yahooFinance";
+import { fetchDailyCloses, fetchDailyHistory, fetchHeadlines, fetchPriceChart, fetchQuote, formatYahooSymbol, partsOfSplit, searchListings } from "./yahooFinance";
 
 const reply = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
 const chart = (meta: Record<string, unknown>, closes: (number | null)[] = [], timestamps: number[] = []) =>
@@ -68,6 +68,26 @@ describe("fetchPriceChart", () => {
 });
 
 describe("fetchDailyCloses", () => {
+  it("fills in yesterday while Yahoo still has it blank", async () => {
+    // As sent at 11 on December 23, an hour and a half after the market opened
+    const now = { ...NVDA_META, regularMarketPrice: 135.62, regularMarketTime: at("2026-12-23T16:00:54Z") };
+    const days = [...NVDA_DAYS, at("2026-12-23T14:30:00Z")];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => (String(url).includes("range=1d") ? chart({ ...now, previousClose: 134.93 }) : chart(now, [141.22, 141.44, null, 135.62], days)));
+    expect((await fetchDailyCloses("NVDA", "10y")).slice(-3)).toEqual([
+      { date: "2026-12-21", close: 141.44 },
+      { date: "2026-12-22", close: 134.93 },
+      { date: "2026-12-23", close: 135.62 },
+    ]);
+    expect((await fetchPriceChart("NVDA", "5Y"))?.points.slice(-2).map((point) => point.price)).toEqual([134.93, 135.62]);
+  });
+
+  it("tells a company it can't find from a request that failed", async () => {
+    const mock = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("{}", { status: 404 }));
+    expect((await fetchDailyHistory("GONE1", "10y")).isUnanswered).toBeUndefined();
+    mock.mockImplementation(async () => new Response("Too Many Requests", { status: 429 }));
+    expect((await fetchDailyHistory("BUSY1", "10y")).isUnanswered).toBe(true);
+  });
+
   it("doesn't count the latest day twice once Yahoo fills it in", async () => {
     respond(chart(NVDA_META, [141.22, 141.44, 134.9], NVDA_DAYS));
     expect(await fetchDailyCloses("NVDA", "2y")).toEqual([

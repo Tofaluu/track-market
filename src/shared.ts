@@ -66,7 +66,7 @@ export function explainShared({ parts, currency }: SharedMove, when: string): Sa
       { size: parts.own, cause: "company" as const, text: "mostly the companies themselves" },
       { size: parts.currency, cause: undefined, text: `mostly the ${currency === "CAD" ? "US" : "Canadian"} dollar` },
       { size: parts.timing, cause: undefined, text: "mostly the timing of trades" },
-      { size: parts.unknown, cause: undefined, text: "mostly from before it could be split" },
+      { size: parts.unknown, cause: undefined, text: "mostly from stocks that couldn’t be split" },
     ],
     Math.sign(total),
   );

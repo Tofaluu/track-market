@@ -112,6 +112,14 @@ function sideOf(action: string): Trade["trade_type"] | null {
   return word ? (/^s/i.test(word) ? "SELL" : "BUY") : null;
 }
 
+/** Names what the likeliest header line lacks. */
+function missingColumn(cells: string[][]): string {
+  const has = (row: string[], column: Column) => row.some((cell) => COLUMNS[column].some((name) => squash(name) === squash(cell)));
+  const needed = [["Date", "date"], ["Symbol", "symbol"], ["Quantity", "quantity"]] as const;
+  const lacks = cells.map((row) => needed.filter(([, column]) => !has(row, column))).sort((a, b) => a.length - b.length)[0];
+  return lacks?.length === 1 ? `That file has no ${lacks[0][0]} column.${lacks[0][0] === "Symbol" ? " Add one with each stock’s letters, like RY or NVDA." : ""}` : "That file needs columns named Date, Symbol, Action and Quantity.";
+}
+
 /** Picks the trades out of a broker's file. Throws a readable message when it isn't one. */
 /** `readsDayFirst` settles dates like 04/03/2025 when nothing else in the file does. */
 export function readTrades(text: string, readsDayFirst = false): { rows: ImportRow[]; ignored: number; shorts: number; foreign: string[]; unread: string[]; unclearDate?: string } {
@@ -123,7 +131,7 @@ export function readTrades(text: string, readsDayFirst = false): { rows: ImportR
   // Some files list what you hold before what you traded, so a table without dates isn't the one
   const isTable = (row: string[]) => find(row, "symbol") >= 0 && find(row, "quantity") >= 0;
   const headerAt = cells.findIndex((row) => isTable(row) && find(row, "date") >= 0);
-  if (headerAt < 0) throw new Error(cells.some(isTable) ? "That file has no Date column." : "That file needs columns named Date, Symbol, Action and Quantity.");
+  if (headerAt < 0) throw new Error(cells.some(isTable) ? "That file has no Date column." : missingColumn(cells));
   const header = cells[headerAt];
   const at = Object.fromEntries((Object.keys(COLUMNS) as Column[]).map((column) => [column, find(header, column)])) as Record<Column, number>;
 
@@ -194,8 +202,8 @@ export function readTrades(text: string, readsDayFirst = false): { rows: ImportR
     const currency = /\b(CAD|USD)\b/i.exec(cell("currency"))?.[1].toUpperCase() as Currency | undefined;
     // DLR and DLR.U are the same shares in two currencies: people buy one and sell the other to change money
     const isDollars = symbol === "DLR.U";
-    if (isTransfer) return [{ date, symbol, trade_type, quantity, isTransfer }];
-    if (isGrant) return [{ date, symbol, trade_type, quantity, isGrant }];
+    if (isTransfer) return [{ date, symbol, trade_type, quantity, currency, isTransfer }];
+    if (isGrant) return [{ date, symbol, trade_type, quantity, currency, isGrant }];
     // A price worked out from the total has the fee in it already
     const listedFee = price > 0 ? feeColumns.reduce((sum, i) => sum + Math.abs(numberIn(row[i], separator === ";") || 0), 0) : 0;
     // Some brokers only show the fee by adding it to the total. A total far off is in another currency.
@@ -293,19 +301,28 @@ function candidatesFor({ symbol, currency }: ImportRow): Candidate[] {
 }
 
 const FAR_OFF = 0.2;
+const RETRY_MS = 1200;
 
 /** Works out which stock each row means, and what it cost in both currencies. */
 export async function buildTrades(rows: ImportRow[], now = new Date()): Promise<Imported> {
   const skipped = new Set<string>();
   const unpriced = new Set<string>();
   const today = now.toISOString().slice(0, 10);
+  // Before today's close, "at the close" would still be in the future
+  const closeTime = (date: string) => [`${date}T20:00:00.000Z`, date === today ? now.toISOString() : "9"].sort()[0];
   const oldest = `${now.getFullYear() - OLDEST_YEARS}${today.slice(4)}`;
   const rates = await fetchDailyCloses("USDCAD=X", "10y");
   if (rates.length === 0) throw new Error("Past prices couldn’t be loaded. Try again in a moment.");
   const rateOn = lookup(rates);
 
   const groups = new Map<string, ImportRow[]>();
-  const named = rows.map(nowCalled);
+  // A line without a currency is most likely the same listing as the others with its letters
+  const settled = rows.map((row): ImportRow => {
+    if (row.currency) return row;
+    const others = new Set(rows.flatMap((other) => (other.symbol === row.symbol && other.currency ? [other.currency] : [])));
+    return others.size === 1 && (row.isTransfer || row.isGrant) ? { ...row, currency: [...others][0] } : row;
+  });
+  const named = settled.map(nowCalled);
   const ids = new Map(named.map((row, i) => [row, i]));
   for (const row of named) {
     const key = `${row.symbol}|${row.currency ?? ""}`;
@@ -333,7 +350,7 @@ export async function buildTrades(rows: ImportRow[], now = new Date()): Promise<
       const [paid, currency] = [row.price!, row.currency ?? "USD"];
       trades.push({
         id: `import-${ids.get(row)}`,
-        created_at: `${row.date}T20:00:00.000Z`,
+        created_at: closeTime(row.date),
         symbol: row.symbol + GONE,
         trade_type: row.trade_type,
         quantity: row.quantity,
@@ -349,12 +366,22 @@ export async function buildTrades(rows: ImportRow[], now = new Date()): Promise<
     [...groups.values()].map(async (group) => {
       const all = candidatesFor(group[0]);
       const findListed = async (candidates: Candidate[]) => {
-        await Promise.all(candidates.map(async ({ symbol }) => histories.set(symbol, await fetchDailyHistory(formatYahooSymbol(symbol), "10y"))));
+        const load = (list: Candidate[]) => Promise.all(list.map(async ({ symbol }) => histories.set(symbol, await fetchDailyHistory(formatYahooSymbol(symbol), "10y"))));
+        await load(candidates);
+        const unanswered = candidates.filter(({ symbol }) => histories.get(symbol)!.isUnanswered);
+        if (unanswered.length > 0) {
+          await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
+          await load(unanswered);
+        }
         return candidates.filter(({ symbol }) => histories.get(symbol)!.closes.length > 0);
       };
       let listed = await findListed(all);
       // Only then the smaller Canadian exchanges, which few files need
       if (listed.length === 0 && !group[0].symbol.includes(".")) listed = await findListed([".V", ".NE", ".CN"].map((exchange) => ({ symbol: group[0].symbol + exchange, priced: group[0].currency ?? "CAD" })));
+      if (histories.get(all[0].symbol)!.isUnanswered || (listed.length === 0 && all.some(({ symbol }) => histories.get(symbol)!.isUnanswered))) {
+        skipped.add(`${group[0].symbol} (Yahoo Finance didn’t answer. Go back and read the file again in a minute.)`);
+        return;
+      }
       if (listed.length === 0) {
         if (keepGone(group)) return;
         unpriced.add(group[0].symbol);
@@ -400,7 +427,7 @@ export async function buildTrades(rows: ImportRow[], now = new Date()): Promise<
           : row.isTransfer && row.trade_type === "SELL"
             ? undefined
           : row.isTransfer
-            ? "Moved in from another broker, so it counts from that day"
+            ? `Moved in from another broker, so it counts from that day${isGuess ? ". Could also be the Canadian listing: add a Currency column to choose" : ""}`
           : row.isGrant
             ? "Given to you, so it counts from that day’s price"
             : error !== null && error > FAR_OFF
@@ -410,7 +437,7 @@ export async function buildTrades(rows: ImportRow[], now = new Date()): Promise<
               : undefined;
         trades.push({
           id: `import-${ids.get(row)}`,
-          created_at: `${close.date}T20:00:00.000Z`,
+          created_at: closeTime(close.date),
           symbol,
           trade_type: row.trade_type,
           quantity: row.quantity * grew,

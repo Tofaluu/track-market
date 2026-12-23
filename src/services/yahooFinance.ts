@@ -27,7 +27,8 @@ async function fetchFirst<T>(queryPath: string, timeoutMs: number, pick: (body: 
   for (const url of endpointsFor(queryPath)) {
     try {
       const response = await fetch(url, { signal: AbortSignal.timeout(timeoutMs), headers: { Accept: "application/json" } });
-      if (!response.ok) continue;
+      // Not finding a company is an answer too
+      if (!response.ok && response.status !== 404) continue;
       const picked = pick(await response.json());
       if (picked) return picked;
     } catch {
@@ -37,8 +38,9 @@ async function fetchFirst<T>(queryPath: string, timeoutMs: number, pick: (body: 
   return null;
 }
 
-const fetchChart = (yahooSymbol: string, query: string, timeoutMs: number) =>
+const fetchChart = (yahooSymbol: string, query: string, timeoutMs: number, onAnswer?: () => void) =>
   fetchFirst(`/v8/finance/chart/${encodeURIComponent(yahooSymbol)}?${query}`, timeoutMs, (body) => {
+    onAnswer?.();
     const result = body?.chart?.result?.[0];
     return result?.meta ? result : null;
   });
@@ -91,11 +93,37 @@ export function tradingDay(timestamp: number, timeZone = "America/New_York"): st
 
 type Tick = { timestamp: number; price: number };
 
-/** The prices in a chart reply, with the latest one added when Yahoo has left it blank, as it does until the next morning. */
-function ticksOf(result: any, isDaily: boolean): Tick[] {
+/** The day before the newest one, when Yahoo has left it blank. It can stay so for hours after the market opens. */
+function blankDay(result: any): string | null {
+  const closes: (number | null)[] = result?.indicators?.quote?.[0]?.close ?? [];
+  const at = (result?.timestamp?.length ?? 0) - 2;
+  return at >= 0 && typeof closes[at] !== "number" ? tradingDay(result.timestamp[at], result.meta.exchangeTimezoneName) : null;
+}
+
+const closesBefore = new Map<string, Promise<number | null>>();
+/** The close before today's trading. A closed day's price won't change, so it's only asked for once. */
+function closeOfBlankDay(yahooSymbol: string, day: string): Promise<number | null> {
+  const key = `${yahooSymbol}:${day}`;
+  const known = closesBefore.get(key);
+  if (known) return known;
+  const close = fetchChart(yahooSymbol, "range=1d&interval=5m", 6000).then((result) => {
+    const found = result?.meta.previousClose ?? result?.meta.chartPreviousClose;
+    if (typeof found === "number" && found > 0) return found;
+    closesBefore.delete(key);
+    return null;
+  });
+  closesBefore.set(key, close);
+  return close;
+}
+
+/**
+ * The prices in a chart reply, with the latest one added when Yahoo has left it blank, as it does until the next morning.
+ * `closeOn` knows the closes of other days it left blank.
+ */
+function ticksOf(result: any, isDaily: boolean, closeOn?: (day: string) => number | null | undefined): Tick[] {
   const closes: (number | null)[] = result.indicators?.quote?.[0]?.close ?? [];
   const ticks: Tick[] = ((result.timestamp ?? []) as number[]).flatMap((timestamp, i) => {
-    const price = closes[i];
+    const price = closes[i] ?? closeOn?.(tradingDay(timestamp, result.meta.exchangeTimezoneName));
     return typeof price === "number" && price > 0 ? [{ timestamp, price }] : [];
   });
   const { regularMarketPrice: price, regularMarketTime: timestamp } = result.meta;
@@ -142,7 +170,7 @@ export async function fetchPriceChart(symbol: string, timeframe: Timeframe, sect
   const isIntraday = timeframe === "1D" || timeframe === "5D";
   const hasYear = timeframe === "1Y" || timeframe === "5Y";
 
-  const points = ticksOf(result, !isIntraday).map(({ timestamp, price }) => {
+  const points = ticksOf(result, !isIntraday, isIntraday ? undefined : (day) => daily.find(({ date }) => date === day)?.close).map(({ timestamp, price }) => {
     const date = new Date(timestamp * 1000);
     return {
       timestamp,
@@ -179,7 +207,7 @@ export type StockSplit = { date: string; ratio: number };
 /** Paid per share, in the stock's own currency, to whoever held it before `date`. */
 export type Dividend = { date: string; amount: number };
 /** `spinOffs` handed holders shares in another company. Yahoo writes them as splits, though nobody's share count changed. */
-export type DailyHistory = { closes: DailyClose[]; splits: StockSplit[]; spinOffs: StockSplit[]; dividends: Dividend[]; /** Left out for Canadian receipts, which carry the name of the US company */ name?: string };
+export type DailyHistory = { closes: DailyClose[]; splits: StockSplit[]; spinOffs: StockSplit[]; dividends: Dividend[]; /** Yahoo couldn't be reached, which says nothing about the company */ isUnanswered?: boolean; /** Left out for Canadian receipts, which carry the name of the US company */ name?: string };
 
 const CANADIAN_LISTING = /\.(TO|V|NE|CN)$/;
 const divisor = (a: number, b: number): number => (b ? divisor(b, a % b) : a);
@@ -215,10 +243,13 @@ export function fetchDailyHistory(yahooSymbol: string, range: "2y" | "10y"): Pro
   if (cached && Date.now() - cached.at < DAILY_CACHE_MS) return cached.history;
 
   const isCanadian = CANADIAN_LISTING.test(yahooSymbol);
-  const history = fetchChart(yahooSymbol, `range=${range}&interval=1d&events=split%7Cdiv`, 8000).then(async (result) => {
+  let wasAnswered = false;
+  const history = fetchChart(yahooSymbol, `range=${range}&interval=1d&events=split%7Cdiv`, 8000, () => (wasAnswered = true)).then(async (result) => {
+    const blank = blankDay(result);
+    const blankClose = blank && (await closeOfBlankDay(yahooSymbol, blank));
     const isReceipt = /\bCDR\b/.test(result?.meta.shortName ?? "");
     const dayOf = (timestamp: number) => tradingDay(timestamp, result.meta.exchangeTimezoneName);
-    const byDay = new Map(result ? ticksOf(result, true).map((tick) => [dayOf(tick.timestamp), tick.price]) : []);
+    const byDay = new Map(result ? ticksOf(result, true, (day) => (day === blank ? blankClose || null : null)).map((tick) => [dayOf(tick.timestamp), tick.price]) : []);
     // A failed download must not be remembered as "no history"
     if (byDay.size === 0) dailyCache.delete(key);
     const changes = [...Object.values<any>(result?.events?.splits ?? {}), ...(isReceipt ? await splitsOfReceipt(yahooSymbol) : [])].map((split) => ({
@@ -237,7 +268,7 @@ export function fetchDailyHistory(yahooSymbol: string, range: "2y" | "10y"): Pro
       .map(({ date, amount }) => ({ date, amount: lowered(date, unmerged(date, amount)) }))
       .filter((paid) => paid.amount > 0)
       .sort((a, b) => a.date.localeCompare(b.date));
-    return { closes: [...byDay].map(([date, close]) => ({ date, close: unmerged(date, close) })), splits: only("split"), spinOffs, dividends, name: isReceipt ? undefined : result?.meta.longName };
+    return { closes: [...byDay].map(([date, close]) => ({ date, close: unmerged(date, close) })), splits: only("split"), spinOffs, dividends, ...(!wasAnswered && { isUnanswered: true }), name: isReceipt ? undefined : result?.meta.longName };
   });
   dailyCache.set(key, { at: Date.now(), history });
   return history;

@@ -12,11 +12,12 @@ import { input, label } from "./ui";
 import { usePriceTick, useRevealed } from "./usePriceTick";
 
 function Change({ percent, class: extra = "" }: { percent: number; class?: string }) {
-  const up = percent >= 0;
+  const up = percent > 0;
+  const isFlat = Math.abs(percent) < 0.005;
   return (
-    <span class={`shrink-0 whitespace-nowrap tabular-nums ${up ? "text-up" : "text-down"} ${extra}`}>
+    <span class={`shrink-0 whitespace-nowrap tabular-nums ${isFlat ? "text-ink-muted" : up ? "text-up" : "text-down"} ${extra}`}>
       {formatPercentChange(percent)}
-      <span aria-hidden="true">{" "}{up ? "↑" : "↓"}</span>
+      <span aria-hidden="true">{isFlat ? "" : up ? " ↑" : " ↓"}</span>
     </span>
   );
 }

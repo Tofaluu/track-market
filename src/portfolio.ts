@@ -5,7 +5,7 @@ import { benchmarksFor, isBroadFund, holdsDollars, isDollarFund, isFund } from "
 import { ratesBetween } from "./currency";
 import type { ExposedHolding } from "./exposure";
 import { companyName } from "./format";
-import { dayOfTrade, type Payment, type Trade, signedShares, depositsFor, settle, inOrder } from "./ledger";
+import { dayOfTrade, type Payment, type Trade, signedShares, depositsFor, settle, inOrder, lowestCash } from "./ledger";
 import { loadSplit } from "./loadSplit";
 import { holdingHistory, holdingMove, lookup, sameMoneyIn, totalOf, type HoldingDay, type HoldingMove, type MoneyParts, cashMoves } from "./portfolioMove";
 import { fetchDailyCloses, fetchDailyHistory, formatYahooSymbol, type DailyHistory } from "./services/yahooFinance";
@@ -59,6 +59,8 @@ export type PortfolioMoves = {
   growth: number[];
   /** What the account would be worth had the yardstick been bought and sold in place of every stock */
   mirrored: number;
+  /** Cash that no trade ever needed, on each day. It isn't part of the comparison: nobody chose to hold practice money. */
+  idle: number[];
   yardstickName: string;
 };
 
@@ -139,7 +141,7 @@ export async function refreshPortfolio() {
   const request = ++latest;
   const trades = store.trades.peek();
   if (trades.length === 0) {
-    moves.value = { trades, result: { trades, range: "2y", holdings: [], dates: [], values: [], deposits: [], againstFund: [], cashMoves: [], growth: [], mirrored: 0, yardstickName: "" } };
+    moves.value = { trades, result: { trades, range: "2y", holdings: [], dates: [], values: [], deposits: [], againstFund: [], cashMoves: [], growth: [], mirrored: 0, idle: [], yardstickName: "" } };
     return;
   }
   const firstTrade = trades.reduce((first, trade) => (trade.created_at < first ? trade.created_at : first), trades[0].created_at);
@@ -264,6 +266,7 @@ export async function refreshPortfolio() {
   const lastDate = dates[dates.length - 1];
   const hasFund = fund.closes.length > 0;
   const mirrored = hasFund ? sameMoneyIn(fundAtHome, homeTrades, [lastDate], store.homeStart.peek(), store.homeDeposits.peek(), paidAtHome)[0] * rateAt(lastDate) : 0;
+  const idleAtHome = store.isFunded.peek() ? 0 : Math.max(0, lowestCash(homeTrades, store.homeStart.peek(), paidAtHome));
   const growthOn = lookup(withDividends(fund.closes, countsDividends ? fund.dividends : []));
   const growth = hasFund ? dates.map((date) => growthOn(date) * fundRateOn(date === lastDate ? "9999-12-31" : date) * rateAt(date)) : [];
   // Each stock's own money, put in the fund on the same days instead
@@ -276,7 +279,7 @@ export async function refreshPortfolio() {
     const [inFund] = sameMoneyIn(fundAtHome, own, [lastDate], 0, ownDeposits, ownPaid);
     return [{ stock, gap: history[history.length - 1].worth + (cash - inFund) * rateAt(lastDate) }];
   });
-  moves.value = { trades, result: { trades, range, holdings, dates, values, deposits, againstFund, cashMoves: moved, growth, mirrored, yardstickName: yardstick.symbol } };
+  moves.value = { trades, result: { trades, range, holdings, dates, values, deposits, againstFund, cashMoves: moved, growth, mirrored, idle: dates.map((date) => idleAtHome * rateAt(date)), yardstickName: yardstick.symbol } };
 }
 
 /** Recalculates after every trade and every round of quotes. */

@@ -286,3 +286,8 @@ it("finds a fee that only shows in the total", () => {
   // Priced in US dollars and paid for in Canadian ones
   expect(read("2025-03-04,KO,Buy,1,70,-98,USD")).toBeUndefined();
 });
+
+it("keeps the currency of shares moved in, and says which column is missing", () => {
+  expect(readTrades("Date,Symbol,Action,Quantity,Currency\n2025-03-04,T,TRANSFER_IN,300,CAD").rows[0]).toMatchObject({ isTransfer: true, currency: "CAD" });
+  expect(() => readTrades("Trade Date,Description,Action,Quantity,Price\n2025-03-04,ROYAL BANK,Buy,3,150")).toThrow("no Symbol column");
+});

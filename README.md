@@ -9,9 +9,13 @@
 
 ![A portfolio's change for the day, split into the market, sectors, the companies themselves and the US dollar](docs/screenshot-portfolio.png)
 
+## The bug that shaped it
+
+NVIDIA went up about 21-fold between 2018 and 2026, far ahead of other chip stocks. An early version said the company had *lost* its owner $26,000. Every day was right and the days added up, but adding dollars let one bad month on a large balance outweigh years of gains on a small one. Now each batch of shares has its growth split on a log scale first (Carino linking, as fund reports do), and only then turned into money. [The full story](docs/attribution.md) covers this and the limits that remain.
+
 ## What it does
 
-- **Explains your portfolio.** Each day, month or since you started: how much was the market, your sectors, your companies, and the US dollar. The parts add up to the change in your account, to the cent, dividends included. Drag across the chart to explain any stretch of it. A dashed line shows the same money in one world index fund.
+- **Explains your portfolio.** Each day, month or since you started: how much was the market, your sectors, your companies, and the US dollar. The parts add up to the change in your account, to the cent, dividends included. Drag across the chart to explain any stretch of it. A dashed line shows the same money left in one world index fund.
 - **Explains any stretch of a chart.** Drag across a drop and see what caused it. The blue line is the market and sector alone, the shaded gap is what the company did itself, and circles mark its unusual days.
 - **Points to the news only when there is some to find.** When a company moves far more than it usually does on its own, its recent headlines appear beside it.
 - **Tells skill from luck.** Your picks added $2,000 beyond their markets and sectors. Chance alone would do that 76% of the time, and it says so, along with how many more years it would take to tell. It holds up even if you check every day.
@@ -58,7 +62,6 @@ flowchart LR
 ```
 
 - **The split is arithmetic, not AI.** [`attribution.ts`](src/attribution.ts) fits the stock to its market, then what's left to its sector's own movement. [`portfolioMove.ts`](src/portfolioMove.ts) turns that into dollars, adding exchange rates and trades made partway through a day. Both are pure functions, tested on made-up stocks whose true parts are known.
-- **Years add up as growth, not dollars.** Adding daily dollars let one bad month on a big balance outweigh years of gains: a stock up 21-fold was told it had held its owner back. So each batch of shares has its growth split first (Carino linking, as fund reports do), and only then turned into money.
 - **The parts must add up.** A test buys and sells two stocks in two currencies over 300 days and checks that the parts equal the account's gain to the cent.
 - **The market calendar is worked out, not looked up.** [`marketHours.ts`](src/marketHours.ts) covers New York holidays and early closes, tested against the exchange's published 2026 and 2027 calendars.
 - **No made-up numbers.** Rows show a placeholder until a real price arrives, and a portfolio missing one price shows an error rather than a wrong total. Yahoo leaves the newest day out of its daily history until the next morning, so it's filled in from the live quote.

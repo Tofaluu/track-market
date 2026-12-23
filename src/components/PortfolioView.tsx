@@ -133,7 +133,7 @@ export function focusSearch() {
 function Portfolio({ moves }: { moves: PortfolioMoves }) {
   const period = chosenPeriod.value ?? "all";
   const detail = chosenDetail.value;
-  const { dates, values, deposits, cashMoves, againstFund, growth, mirrored, yardstickName, holdings } = moves;
+  const { dates, values, deposits, cashMoves, againstFund, growth, mirrored, idle, yardstickName, holdings } = moves;
 
   const last = dates.length - 1;
   const range = chosenRange.value?.start === dates[0] ? chosenRange.value : null;
@@ -171,7 +171,8 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
   const isToday = dates[last] === tradingDay(Date.now() / 1000);
   const when = isRange ? `from ${dayLabel(dates[startIndex])} to ${dayLabel(endDate)}` : period === "day" ? (isToday ? "today" : `on ${dayLabel(dates[last])}`) : period === "month" ? "over the past month" : `since ${dayLabel(dates[0])}`;
   /** The same money, left alone in the fund */
-  const held = growth.length > 0 ? heldIn(growth, before, deposits, startIndex, endIndex) : [];
+  const heldFrom = (start: number, from: number, to: number) => heldIn(growth, start - idle[Math.max(0, from)], deposits, from, to).map((worth, i) => worth + idle[from + 1 + i]);
+  const held = growth.length > 0 ? heldFrom(before, startIndex, endIndex) : [];
   const versus = held.length > 0 ? values[endIndex] - held[held.length - 1] : null;
 
   const otherCurrency = store.currency.value === "CAD" ? "US dollar" : "Canadian dollar";
@@ -206,10 +207,10 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
       : undefined;
   const spunOff = holdings.some((holding) => holding.hasSpinOff);
   const dividends = rows.reduce((sum, row) => sum + row.days.reduce((paid, day) => paid + day.dividends, 0), 0);
-  const payments = [{ date: dates[0], amount: start }, ...deposits.map((amount, i) => ({ date: dates[i], amount }))].filter(({ amount }) => amount > 0);
-  const made = isWhole ? yearlyReturn(payments, { date: endDate, amount: values[last] }) : null;
+  const payments = [{ date: dates[0], amount: start - idle[0] }, ...deposits.map((amount, i) => ({ date: dates[i], amount }))].filter(({ amount }) => amount > 0);
+  const made = isWhole ? yearlyReturn(payments, { date: endDate, amount: values[last] - idle[last] }) : null;
   const yearly = made !== null && Math.abs(made) >= 0.0005 ? made : null;
-  const yearlyInFund = yearly !== null && held.length > 0 ? yearlyReturn(payments, { date: endDate, amount: held[held.length - 1] }) : null;
+  const yearlyInFund = yearly !== null && held.length > 0 ? yearlyReturn(payments, { date: endDate, amount: held[held.length - 1] - idle[last] }) : null;
   const facts = [
     isWhole && store.isFunded.value && payments.length > 1 && `You put in ${formatMoney(invested)} in all.`,
     yearly !== null && `That’s ${formatPart(yearly)} a year on the money you put in${yearlyInFund === null ? "" : `, against ${formatPart(yearlyInFund)} in ${yardstickName.replace(".TO", "")}`}.`,
@@ -305,21 +306,21 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
         </p>
         {versus !== null && Math.abs(versus) >= 1 && (
           <p class="mt-3 text-sm text-ink-muted">
-            {Math.abs(versus) < invested * 0.001 ? "Level with" : `${formatMoney(Math.abs(versus))} ${versus > 0 ? "better" : "worse"} than`} the same money left in {yardstickName.replace(".TO", "")}, one fund that holds the whole world’s stocks.
-            {Math.abs(fromSelling) >= invested * 0.01 && ` Your picks ${didOf(fromPicks)} against it. Selling and holding cash ${didOf(fromSelling)}.`}
+            {Math.abs(versus) < (invested - idle[last]) * 0.001 ? "Level with" : `${formatMoney(Math.abs(versus))} ${versus > 0 ? "better" : "worse"} than`} the same money left in {yardstickName.replace(".TO", "")}, one fund that holds the whole world’s stocks.
+            {Math.abs(fromSelling) >= (invested - idle[last]) * 0.01 && ` Your picks ${didOf(fromPicks)} against it. Selling and holding cash ${didOf(fromSelling)}.`}
             {isWhole && !contrast && gaps.length > 1 && gaps[0].gap >= 1 && gaps[gaps.length - 1].gap <= -1 && ` ${companyName(gaps[0].stock.name)} beat it by ${dollars(gaps[0].gap)}, and ${companyName(gaps[gaps.length - 1].stock.name)} fell ${dollars(gaps[gaps.length - 1].gap)} behind it.`}
           </p>
         )}
         {facts.length > 0 && <p class="mt-1 text-sm text-ink-muted">{facts.join(" ")}</p>}
         <div class="mt-5">
-          <Breakdown rows={shownParts} total={total} format={signed} />
+          <Breakdown rows={shownParts} total={totalOf(parts)} format={signed} />
         </div>
         {dates.length > 2 && (
           <div class="mt-6">
             <PortfolioChart
               dates={dates.slice(chartFrom)}
               values={values.slice(chartFrom)}
-              yardstick={growth.length === 0 ? [] : chartFrom > 0 ? [before, ...held] : heldIn(growth, start, deposits)}
+              yardstick={growth.length === 0 ? [] : chartFrom > 0 ? [before, ...held] : heldFrom(start, -1, last)}
               yardstickName={yardstickName}
               deposits={deposits.slice(chartFrom)}
               money={formatMoney}
