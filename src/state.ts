@@ -1,934 +1,352 @@
-// Centralized application state, undoable actions, and real-time market simulation engine.
-import { computed, signal, effect } from "@preact/signals";
+// The app's state: the watchlist, the paper-trading account and what's on screen.
+import { computed, effect, signal } from "@preact/signals";
+import type { User } from "@supabase/supabase-js";
 import { MAX_STOCKS } from "./constants";
-import type { Stock } from "./stocks";
-import { stockRecords, getStockExpectedCurrency } from "./stocks";
+import { roundCents, settle, STARTING_CASH_CAD, tradeProblem, type Position, type Trade } from "./ledger";
 import { isMarketOpen } from "./marketHours";
-import { UndoManager, type Command } from "./undo";
-import { GLOBAL_TICKER_DIRECTORY, createStockFromTicker } from "./tickerDatabase";
-import {
-  batchFetchLivePricesWithAI,
-  fetchLivePriceWithAI,
-  hasGeminiApiKey,
-  type BatchPriceResult,
-  type ResolvedAsset,
-} from "./services/gemini";
-import {
-  fetchYahooFinanceQuote,
-  batchFetchYahooFinanceQuotes,
-} from "./services/yahooFinance";
-import { setLastSyncTimestamp } from "./services/smartSync";
+import { buildSampleTrades, SAMPLE_SYMBOLS } from "./samplePortfolio";
 import { supabase } from "./services/supabase";
+import { fetchDailyCloses, fetchQuotes, type Listing, type Quote } from "./services/yahooFinance";
+import { getStockExpectedCurrency, type Stock } from "./stocks";
+import { newStock, stockFromSymbol } from "./tickerDatabase";
 
 export type ViewMode = "chart" | "ai";
-export type Timeframe = "1D" | "1Y" | "5Y" | "ALL";
-export type ChartMetric = "price" | "mcap";
+type Toast = { message: string; undo?: () => void };
 
-const STORAGE_KEY = "marketpulse_watchlist_v3";
+const WATCHLIST_KEY = "marketpulse_watchlist_v3";
+const STARTER_KEY = "marketpulse_starter_untouched";
+const UI_KEY = "marketpulse_ui_state";
+const GUEST_KEY = "marketpulse_guest_account";
 
-function loadPersistedWatchlist(): Stock[] | null {
+function read<T>(key: string): T | null {
   try {
-    const data = localStorage.getItem(STORAGE_KEY);
-    if (data === null) return null;
-    const parsed = JSON.parse(data);
-    if (Array.isArray(parsed)) {
-      return parsed;
-    }
-  } catch (err) {
-    console.warn("Failed to load persisted watchlist", err);
-  }
-  return null;
-}
-
-function persistWatchlist(stocks: Stock[]) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(stocks));
-  } catch (err) {
-    console.warn("Failed to persist watchlist", err);
-  }
-}
-
-// First-time visitors land on a working watchlist instead of an empty one.
-// Prices are placeholders until the first sync, so rows hide them until then.
-export const STARTER_SYMBOLS = ["AAPL", "NVDA", "MSFT", "GOOGL", "SHOP", "XEQT"];
-const STARTER_SELECTION = "NVDA";
-const STARTER_FLAG_KEY = "marketpulse_starter_untouched";
-
-function createStarterWatchlist(): Stock[] {
-  return STARTER_SYMBOLS.map((symbol) => {
-    const catalog = stockRecords.find((s) => s.symbol === symbol);
-    return { ...(catalog ?? createStockFromTicker(symbol)), synced: false };
-  });
-}
-
-function isStarterUntouched(): boolean {
-  try {
-    return localStorage.getItem(STARTER_FLAG_KEY) === "1";
+    return JSON.parse(localStorage.getItem(key) ?? "null");
   } catch {
-    return false;
+    return null;
   }
 }
 
-function setStarterUntouched(untouched: boolean) {
+function write(key: string, value: unknown) {
   try {
-    if (untouched) localStorage.setItem(STARTER_FLAG_KEY, "1");
-    else localStorage.removeItem(STARTER_FLAG_KEY);
-  } catch {}
-}
-
-const persistedWatchlist = loadPersistedWatchlist();
-const isFirstVisit = persistedWatchlist === null;
-if (isFirstVisit) setStarterUntouched(true);
-const UI_STATE_KEY = "marketpulse_ui_state";
-
-function loadUiState() {
-  try {
-    const raw = localStorage.getItem(UI_STATE_KEY);
-    return raw ? JSON.parse(raw) : {};
+    localStorage.setItem(key, JSON.stringify(value));
   } catch {
-    return {};
+    // Private browsing or a full disk: the app still works, it just won't remember
   }
 }
 
-export type Position = {
-  symbol: string;
-  quantity: number;
-  average_cost: number;
-};
+/** First-time visitors land on a working watchlist instead of an empty one. */
+export const STARTER_SYMBOLS = [...SAMPLE_SYMBOLS, "MSFT", "GOOGL"];
 
-export type Transaction = {
-  id: string;
-  created_at: string;
-  symbol: string;
-  trade_type: "BUY" | "SELL";
-  quantity: number;
-  price: number;
-};
+type GuestAccount = { trades: Trade[]; isSample: boolean };
 
-const PORTFOLIO_STATE_KEY = "marketpulse_portfolio_state";
-
-function loadPortfolioState() {
-  try {
-    const raw = localStorage.getItem(PORTFOLIO_STATE_KEY);
-    return raw ? JSON.parse(raw) : { cashBalance: 0, positions: [] };
-  } catch {
-    return { cashBalance: 0, positions: [] };
-  }
-}
-
-type Quote = BatchPriceResult[string];
-
-/** Merges a quote into a stock, returning the same object when nothing visible changed. */
-function applyQuote(stock: Stock, update: Quote): Stock {
-  const change =
-    update.change !== undefined ? update.change : Number((update.price - stock.open).toFixed(2));
-  const percentChange =
-    update.percentChange !== undefined
-      ? update.percentChange
-      : Number(((change / stock.open) * 100).toFixed(2));
-
-  const open = Number((update.price - change).toFixed(2));
-  const calcHigh = Math.max(update.price, open);
-  const calcLow = Math.min(update.price, open);
-
-  // Prefer the quote's day high/low; otherwise recalculate if the stored range is distorted
-  const dayHigh =
-    update.dayHigh !== undefined && update.dayHigh >= update.price
-      ? update.dayHigh
-      : stock.dayHigh > update.price * 1.15 || stock.dayHigh < update.price
-        ? calcHigh
-        : Math.max(stock.dayHigh, update.price);
-  const dayLow =
-    update.dayLow !== undefined && update.dayLow <= update.price && update.dayLow > 0
-      ? update.dayLow
-      : stock.dayLow < update.price * 0.85 || stock.dayLow > update.price
-        ? calcLow
-        : Math.min(stock.dayLow, update.price);
-  const currency = update.currency || stock.currency || getStockExpectedCurrency(stock.symbol, stock.sector);
-
-  if (
-    stock.synced !== false &&
-    stock.price === update.price &&
-    stock.change === change &&
-    stock.percentChange === percentChange &&
-    stock.dayHigh === dayHigh &&
-    stock.dayLow === dayLow &&
-    stock.currency === currency
-  ) {
-    return stock;
-  }
-
-  return { ...stock, currency, price: update.price, change, percentChange, dayHigh, dayLow, synced: true };
-}
+/** The stock in the address bar, as in trackmarket.dev/#/NVDA. */
+const symbolInAddress = () => (typeof location === "undefined" ? null : (/^#\/([A-Z0-9.^-]{1,12})$/i.exec(location.hash)?.[1].toUpperCase() ?? null));
 
 class StockStore {
-  // Initialize with the persisted watchlist, or the starter watchlist on a first visit
-  private initialStocks = persistedWatchlist ?? createStarterWatchlist();
-  private initialUi = loadUiState();
+  private savedStocks = read<Stock[]>(WATCHLIST_KEY);
+  private savedUi = read<{ displayCurrency?: "CAD" | "USD" }>(UI_KEY);
+  private savedGuest = read<GuestAccount>(GUEST_KEY);
 
-  stocks = signal<Stock[]>(this.initialStocks);
-  selectedSymbols = signal<Set<string>>(
-    new Set<string>(isFirstVisit ? [STARTER_SELECTION] : this.initialUi.selectedSymbols || [])
-  );
-  viewMode = signal<ViewMode>(this.initialUi.viewMode || "chart");
-  chartTimeframe = signal<Timeframe>(this.initialUi.chartTimeframe || "1D");
-  chartMetric = signal<ChartMetric>("price");
+  stocks = signal<Stock[]>(Array.isArray(this.savedStocks) ? this.savedStocks : STARTER_SYMBOLS.map(stockFromSymbol));
+  /** Nothing selected means the portfolio is open. */
+  selectedSymbol = signal<string | null>(null);
+  viewMode = signal<ViewMode>("chart");
+  /** Phones show one thing at a time, so the list is a screen of its own there. */
+  isListOpen = signal(false);
+  searchQuery = signal("");
 
-  // Market session schedule (Mon-Fri 9:30 AM - 4:00 PM Eastern Time)
-  isMarketOpen = signal<boolean>(isMarketOpen());
+  isMarketOpen = signal(isMarketOpen());
+  isSyncing = signal(false);
+  /** When quotes last arrived, or null before the first ones */
+  lastQuotesAt = signal<Date | null>(null);
+  syncFailed = signal(false);
+  usdToCad = signal<number | null>(null);
 
-  /** Re-evaluates the session so open/closed labels flip at 9:30 and 4:00 ET without a reload. */
-  refreshMarketStatus() {
-    const open = isMarketOpen();
-    if (open !== this.isMarketOpen.value) this.isMarketOpen.value = open;
-  }
-  lastMarketUpdate = signal<string>(
-    this.initialUi.lastMarketUpdate || "Waiting for the first quotes"
-  );
-  searchQuery = signal<string>("");
+  user = signal<User | null>(null);
+  isAuthModalOpen = signal(false);
+  isPasswordRecovery = signal(false);
+  isTradeModalOpen = signal(false);
+  displayCurrency = signal<"CAD" | "USD">(this.savedUi?.displayCurrency ?? "CAD");
+  toast = signal<Toast | null>(null);
 
-  // Real-time AI Quote Synchronization state
-  syncingSymbols = signal<Set<string>>(new Set<string>());
-  isSyncingAll = signal<boolean>(false);
-  syncMessage = signal<string | null>(null);
+  trades = signal<Trade[]>(this.savedGuest?.trades ?? []);
+  isSample = signal(this.savedGuest?.isSample ?? false);
+  /** true while there's no telling yet whether the portfolio is empty */
+  isAccountLoading = signal(this.savedGuest === null);
+  /** The sample is bought at real prices, so it can't be made without them */
+  sampleFailed = signal(false);
+  /** The database keeps the balance of a signed-in account; everyone else's is worked out from their trades. */
+  private savedBalance = signal<{ cash: number; positions: Position[] } | null>(null);
+  private balance = computed(() => this.savedBalance.value ?? settle(this.trades.value));
+  cash = computed(() => this.balance.value.cash);
+  positions = computed(() => this.balance.value.positions);
 
-  // Authentication state
-  session = signal<any>(null);
-  user = signal<any>(null);
-  isAuthModalOpen = signal<boolean>(false);
-  authModalIntent = signal<"portfolio" | null>(null);
-  isPasswordRecovery = signal<boolean>(false);
-  isTradeModalOpen = signal<boolean>(false);
-  isAddModalOpen = signal<boolean>(false);
-  addModalInitialQuery = signal<string>("");
-
-
-  // Portfolio state
-  private initialPortfolio = loadPortfolioState();
-  cashBalance = signal<number>(this.initialPortfolio.cashBalance);
-  positions = signal<Position[]>(this.initialPortfolio.positions);
-  transactions = signal<Transaction[]>([]);
-  activeTab = signal<"watchlist" | "portfolio">(this.initialUi.activeTab || "watchlist");
-  portfolioSubTab = signal<"positions" | "history">("positions");
-  displayCurrency = signal<"CAD" | "USD">(this.initialUi.displayCurrency || "CAD");
-  cadToUsdRate = signal<number>(0.74); // Fallback rate
-
-  // Global Toast
-  toastMessage = signal<string | null>(null);
-
-  showToast(msg: string) {
-    this.toastMessage.value = msg;
-    setTimeout(() => {
-      if (this.toastMessage.value === msg) {
-        this.toastMessage.value = null;
-      }
-    }, 3500);
-  }
-
-  private undoManager = new UndoManager();
-  private historyVersion = signal(0);
+  selectedStock = computed(() => this.stocks.value.find((stock) => stock.symbol === this.selectedSymbol.value) ?? null);
+  canAdd = computed(() => this.stocks.value.length < MAX_STOCKS);
+  filteredStocks = computed(() => {
+    const query = this.searchQuery.value.trim().toLowerCase();
+    if (!query) return this.stocks.value;
+    return this.stocks.value.filter((stock) => `${stock.symbol} ${stock.name} ${stock.sector}`.toLowerCase().includes(query));
+  });
 
   constructor() {
-    // Fetch live FX rate
-    this.fetchFxRate();
+    effect(() => write(WATCHLIST_KEY, this.stocks.value));
+    effect(() => write(UI_KEY, { displayCurrency: this.displayCurrency.value }));
+    if (this.savedStocks === null) write(STARTER_KEY, true);
+    if (typeof window === "undefined") return;
 
-    // If the user landed here from a password-reset email link, open the reset form right away
-    if (typeof window !== "undefined" && window.location.hash.includes("type=recovery")) {
+    // A password-reset email link opens the reset form right away
+    if (window.location.hash.includes("type=recovery")) {
       this.isPasswordRecovery.value = true;
       this.isAuthModalOpen.value = true;
     }
+    void this.openFromAddress();
+    window.addEventListener("hashchange", () => void this.openFromAddress());
 
-    // Check initial auth state
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      this.session.value = session;
-      this.user.value = session?.user ?? null;
-      this.loadSupabaseWatchlist();
-      this.loadSupabasePortfolio();
-    });
-
-    // Listen for auth changes
+    let account: string | null | undefined;
     supabase.auth.onAuthStateChange((event, session) => {
-      this.session.value = session;
       this.user.value = session?.user ?? null;
       if (event === "PASSWORD_RECOVERY") {
         this.isPasswordRecovery.value = true;
         this.isAuthModalOpen.value = true;
       }
-      if (session?.user) {
-        setTimeout(() => {
-          this.loadSupabaseWatchlist();
-          this.loadSupabasePortfolio();
-        }, 100);
-      } else {
-        this.cashBalance.value = 0;
-        this.positions.value = [];
-        this.activeTab.value = "watchlist";
-      }
-    });
-
-    // Auto-persist UI state
-    effect(() => {
-      try {
-        localStorage.setItem(UI_STATE_KEY, JSON.stringify({
-          selectedSymbols: Array.from(this.selectedSymbols.value),
-          activeTab: this.activeTab.value,
-          displayCurrency: this.displayCurrency.value,
-          viewMode: this.viewMode.value,
-          chartTimeframe: this.chartTimeframe.value,
-          lastMarketUpdate: this.lastMarketUpdate.value,
-        }));
-      } catch {}
-    });
-
-    // Auto-persist Portfolio state for instant load
-    effect(() => {
-      try {
-        localStorage.setItem(PORTFOLIO_STATE_KEY, JSON.stringify({
-          cashBalance: this.cashBalance.value,
-          positions: this.positions.value,
-        }));
-      } catch {}
+      const id = session?.user.id ?? null;
+      // Fires again on every token refresh, when nothing about the account has changed
+      if (id === account) return;
+      account = id;
+      // Supabase calls made inside this callback would wait on it forever
+      setTimeout(() => void (id ? this.loadAccount() : this.loadGuest()));
     });
   }
 
-  async loadSupabasePortfolio() {
-    if (!this.user.value) return;
-    
-    // Load cash balance
-    const { data: profile } = await supabase
-      .from("profiles")
-      .select("cash_balance")
-      .eq("id", this.user.value.id)
-      .single();
-    
-    if (profile) {
-      this.cashBalance.value = Number(profile.cash_balance);
-    }
+  // --- What's on screen ---
 
-    // Load positions
-    const { data: positions } = await supabase
-      .from("positions")
-      .select("*")
-      .eq("user_id", this.user.value.id);
-      
-    if (positions) {
-      this.positions.value = positions as Position[];
-    }
-
-    // Load transactions
-    const { data: txData } = await supabase
-      .from("transactions")
-      .select("*")
-      .eq("user_id", this.user.value.id)
-      .order("created_at", { ascending: false });
-
-    if (txData) {
-      this.transactions.value = txData as Transaction[];
-    }
-  }
-
-  async fetchFxRate() {
-    try {
-      const quote = await fetchYahooFinanceQuote("CADUSD=X");
-      if (quote && quote.price) {
-        this.cadToUsdRate.value = quote.price;
-      }
-    } catch {
-      console.warn("Failed to fetch live CAD/USD rate. Using fallback.");
-    }
-  }
-
-  async loadSupabaseWatchlist() {
-    if (!this.user.value) return;
-
-    const localSymbols = this.stocks.value.map((s) => s.symbol);
-
-    const { data } = await supabase
-      .from("watchlists")
-      .select("symbol")
-      .order("created_at", { ascending: true });
-    
-    if (data) {
-      const dbSymbols = data.map((r: any) => r.symbol);
-      if (dbSymbols.length > 0 && isStarterUntouched()) {
-        localSymbols.length = 0;
-      }
-      setStarterUntouched(false);
-
-      const missingInDb = localSymbols.filter(sym => !dbSymbols.includes(sym));
-      if (missingInDb.length > 0) {
-        for (const sym of missingInDb) {
-           await supabase.from("watchlists").insert({ user_id: this.user.value.id, symbol: sym }).then();
-        }
-        dbSymbols.push(...missingInDb);
-      }
-      
-      const localStockMap = new Map(this.stocks.value.map(s => [s.symbol, s]));
-      
-      const nextStocks: Stock[] = [];
-      for (const sym of dbSymbols) {
-        if (localStockMap.has(sym)) {
-          nextStocks.push(localStockMap.get(sym)!);
-        } else {
-          const catalog = stockRecords.find((s) => s.symbol === sym);
-          nextStocks.push({ ...(catalog ?? createStockFromTicker(sym)), synced: false });
-        }
-      }
-      
-      this.stocks.value = nextStocks;
-      this.save();
-      this.normalizeSelection();
-      if (this.selectedSymbols.value.size === 0 && nextStocks.length > 0) {
-        this.selectedSymbols.value = new Set([nextStocks[0].symbol]);
-      }
-      
-      if (this.stocks.value.length > 0) {
-        this.syncAllStocks();
-      }
-    }
-  }
-
-  save() {
-    persistWatchlist(this.stocks.value);
-  }
-
-  resetToDefaultWatchlist() {
-    try {
-      localStorage.removeItem(STORAGE_KEY);
-    } catch {}
-    this.stocks.value = [];
-    this.selectedSymbols.value = new Set<string>();
-    this.save();
-    if (this.user.value) {
-      supabase.from("watchlists").delete().match({ user_id: this.user.value.id }).then();
-    }
-  }
-
-  /** Refills an empty watchlist with the starter stocks and opens the first chart. */
-  resetToStarterWatchlist() {
-    const existing = new Set(this.stocks.value.map((s) => s.symbol));
-    const additions = createStarterWatchlist().filter((s) => !existing.has(s.symbol));
-    if (additions.length === 0) return;
-    this.stocks.value = [...this.stocks.value, ...additions];
-    this.selectedSymbols.value = new Set([STARTER_SELECTION]);
+  open(symbol: string | null) {
+    this.isListOpen.value = false;
     this.viewMode.value = "chart";
-    this.save();
-    if (this.user.value) {
-      const userId = this.user.value.id;
-      supabase.from("watchlists").insert(additions.map((s) => ({ user_id: userId, symbol: s.symbol }))).then();
+    if (this.selectedSymbol.value === symbol) return;
+    this.selectedSymbol.value = symbol;
+    if (symbol !== symbolInAddress()) history.pushState(null, "", symbol ? `#/${symbol}` : location.pathname + location.search);
+  }
+
+  private async openFromAddress() {
+    const symbol = symbolInAddress();
+    if (!symbol) {
+      this.selectedSymbol.value = null;
+      return;
     }
-    this.syncAllStocks(true);
-  }
-
-  canUndo = computed(() => {
-    this.historyVersion.value;
-    return this.undoManager.canUndo;
-  });
-
-  canRedo = computed(() => {
-    this.historyVersion.value;
-    return this.undoManager.canRedo;
-  });
-
-  selectedCount = computed(() => this.selectedSymbols.value.size);
-
-  hasSingleSelection = computed(() => this.selectedCount.value === 1);
-
-  selectedStock = computed<Stock | null>(() => {
-    if (this.selectedSymbols.value.size !== 1) return null;
-    const symbol = Array.from(this.selectedSymbols.value)[0];
-    return this.stocks.value.find((stock) => stock.symbol === symbol) ?? null;
-  });
-
-  canAdd = computed(() => this.stocks.value.length < MAX_STOCKS);
-
-  canDelete = computed(() => {
-    if (this.stocks.value.length === 0 || this.selectedSymbols.value.size === 0) return false;
-    for (const symbol of this.selectedSymbols.value) {
-      const pos = this.positions.value.find(p => p.symbol === symbol);
-      if (pos && pos.quantity > 0) return false;
+    if (!this.stocks.value.some((stock) => stock.symbol === symbol)) {
+      // A shared link can name any stock, or none at all
+      const stock = stockFromSymbol(symbol);
+      if (!(await fetchQuotes([stock]))[symbol]) return this.showToast(`${symbol} wasn’t found.`);
+      this.addStock(stock);
     }
-    return true;
-  });
-
-  statusLabel = computed(() => {
-    const count = this.stocks.value.length;
-    const selected = this.selectedSymbols.value.size;
-    const stocks = `${count} ${count === 1 ? "stock" : "stocks"}`;
-    return selected > 0 ? `${stocks} · ${selected} selected` : stocks;
-  });
-
-  filteredStocks = computed(() => {
-    const query = this.searchQuery.value.trim().toLowerCase();
-    if (!query) return this.stocks.value;
-    return this.stocks.value.filter(
-      (s) =>
-        s.symbol.toLowerCase().includes(query) ||
-        s.name.toLowerCase().includes(query) ||
-        (s.sector && s.sector.toLowerCase().includes(query))
-    );
-  });
-
-  isSelected(symbol: string) {
-    return this.selectedSymbols.value.has(symbol);
+    this.selectedSymbol.value = symbol;
   }
 
-  setViewMode(mode: ViewMode) {
-    if (!this.hasSingleSelection.value) return;
-    this.viewMode.value = mode;
+  refreshMarketStatus() {
+    this.isMarketOpen.value = isMarketOpen();
   }
 
-  setTimeframe(tf: Timeframe) {
-    this.chartTimeframe.value = tf;
+  showToast(message: string, undo?: () => void) {
+    const toast = { message, undo };
+    this.toast.value = toast;
+    setTimeout(() => {
+      if (this.toast.value === toast) this.toast.value = null;
+    }, undo ? 7000 : 3500);
   }
 
-  setChartMetric(metric: ChartMetric) {
-    this.chartMetric.value = metric;
-  }
+  // --- Quotes ---
 
-  setSearchQuery(query: string) {
-    this.searchQuery.value = query;
-  }
-
-  updateStockPrice(
-    symbol: string,
-    newPrice: number,
-    newChange?: number,
-    newPctChange?: number,
-    newDayHigh?: number,
-    newDayLow?: number,
-    currency?: string
-  ) {
-    this.batchUpdatePrices(
-      {
-        [symbol.trim().toUpperCase()]: {
-          price: newPrice,
-          change: newChange,
-          percentChange: newPctChange,
-          dayHigh: newDayHigh,
-          dayLow: newDayLow,
-          currency,
-        },
-      },
-      "Quote updated"
-    );
-  }
-
-  batchUpdatePrices(priceMap: BatchPriceResult, verb = "Quotes updated") {
-    this.lastMarketUpdate.value = `${verb} ${new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", second: "2-digit" })}`;
+  private applyQuotes(quotes: Record<string, Quote>) {
     let changed = false;
     const next = this.stocks.value.map((stock) => {
-      const sym = stock.symbol.toUpperCase();
-      const update =
-        priceMap[sym] ||
-        (sym.endsWith(".TO") ? priceMap[sym.replace(".TO", "")] : priceMap[`${sym}.TO`]);
-      if (!update) return stock;
-      const merged = applyQuote(stock, update);
-      if (merged !== stock) changed = true;
-      return merged;
+      const quote = quotes[stock.symbol];
+      if (!quote) return stock;
+      const name = stock.name === stock.symbol && quote.name ? quote.name : stock.name;
+      // Rows whose quote didn't move keep their object, so they skip re-rendering
+      if (stock.synced !== false && stock.price === quote.price && stock.change === quote.change && stock.name === name) return stock;
+      changed = true;
+      const { price, change, percentChange } = quote;
+      return { ...stock, name, price, change, percentChange, currency: quote.currency ?? stock.currency, synced: true };
     });
-    setLastSyncTimestamp();
-    // Rows whose quote didn't move keep their object identity, so they skip re-rendering.
-    if (changed) {
-      this.stocks.value = next;
-      this.save();
-    }
+    if (changed) this.stocks.value = next;
   }
 
-  isSyncing(symbol?: string): boolean {
-    if (this.isSyncingAll.value) return true;
-    if (!symbol) return this.syncingSymbols.value.size > 0;
-    return this.syncingSymbols.value.has(symbol.trim().toUpperCase());
+  async syncQuotes(): Promise<void> {
+    if (this.isSyncing.value || this.stocks.value.length === 0) return;
+    this.isSyncing.value = true;
+    const [quotes, rates] = await Promise.all([fetchQuotes(this.stocks.value), fetchDailyCloses("USDCAD=X", "2y")]);
+    this.applyQuotes(quotes);
+    if (rates.length > 0) this.usdToCad.value = rates[rates.length - 1].close;
+    this.syncFailed.value = Object.keys(quotes).length === 0;
+    this.isSyncing.value = false;
+    if (this.syncFailed.value) return;
+    this.lastQuotesAt.value = new Date();
+    if (this.sampleFailed.value && !this.user.value) void this.loadSample();
   }
 
-  async syncAllStocks(silent = false): Promise<boolean> {
-    if (this.stocks.value.length === 0) return false;
-    if (this.isSyncingAll.value) return false;
-
-    this.isSyncingAll.value = true;
-    if (!silent) this.syncMessage.value = null;
-
-    try {
-      // 1. Fetch real-time market quotes from Yahoo Finance
-      const yahooResults = await batchFetchYahooFinanceQuotes(this.stocks.value);
-      let mergedResults: BatchPriceResult = { ...yahooResults };
-
-      // 2. For any stock missing from Yahoo, fall back to Gemini AI if API key is present
-      const missingStocks = this.stocks.value.filter(
-        (s) => !mergedResults[s.symbol.toUpperCase()]
-      );
-
-      if (missingStocks.length > 0 && hasGeminiApiKey()) {
-        try {
-          const aiResults = await batchFetchLivePricesWithAI(missingStocks);
-          mergedResults = { ...mergedResults, ...aiResults };
-        } catch {
-          // Keep whatever Yahoo returned
-        }
-      }
-
-      const count = Object.keys(mergedResults).length;
-      if (count > 0) {
-        this.batchUpdatePrices(mergedResults);
-        setLastSyncTimestamp();
-        if (!silent) {
-          this.syncMessage.value = `Updated ${count} ${count === 1 ? "quote" : "quotes"}`;
-        }
-        return true;
-      } else {
-        if (!silent) this.syncMessage.value = "Yahoo Finance didn’t return quotes. Try again shortly.";
-        return false;
-      }
-    } catch (err: any) {
-      if (!silent) {
-        this.syncMessage.value = err?.message || "Couldn’t refresh quotes. Try again shortly.";
-      }
-      return false;
-    } finally {
-      this.isSyncingAll.value = false;
-      if (!silent) {
-        setTimeout(() => {
-          this.syncMessage.value = null;
-        }, 4000);
-      }
-    }
+  private async syncNew(stocks: Stock[]) {
+    this.applyQuotes(await fetchQuotes(stocks));
   }
 
-  async syncSingleStock(symbol: string): Promise<boolean> {
-    const clean = symbol.trim().toUpperCase();
-    const stock = this.stocks.value.find((s) => s.symbol === clean);
-    if (!stock) return false;
-
-    const nextSyncing = new Set(this.syncingSymbols.value);
-    nextSyncing.add(clean);
-    this.syncingSymbols.value = nextSyncing;
-
-    try {
-      // 1. Try Yahoo Finance real-time quote first
-      const yahooResult = await fetchYahooFinanceQuote(
-        stock.symbol,
-        stock.sector,
-        stock.currency
-      );
-
-      if (yahooResult) {
-        this.updateStockPrice(
-          stock.symbol,
-          yahooResult.price,
-          yahooResult.change,
-          yahooResult.percentChange,
-          yahooResult.dayHigh,
-          yahooResult.dayLow,
-          yahooResult.currency
-        );
-        return true;
-      }
-
-      // 2. Fall back to Gemini AI if API key is configured
-      if (hasGeminiApiKey()) {
-        const result = await fetchLivePriceWithAI(
-          stock.symbol,
-          stock.name,
-          stock.currency,
-          stock.sector
-        );
-        this.updateStockPrice(
-          stock.symbol,
-          result.price,
-          result.change,
-          result.percentChange,
-          result.dayHigh,
-          result.dayLow,
-          result.currency
-        );
-        return true;
-      }
-
-      return false;
-    } catch (err) {
-      console.warn(`Failed to live-sync price for ${clean}:`, err);
-      return false;
-    } finally {
-      const remaining = new Set(this.syncingSymbols.value);
-      remaining.delete(clean);
-      this.syncingSymbols.value = remaining;
-    }
-  }
-
-  // --- Undo/Redo & Watchlist Operations ---
-
-  private normalizeSelection() {
-    const available = new Set(this.stocks.value.map((stock) => stock.symbol));
-    const next = new Set(
-      Array.from(this.selectedSymbols.value).filter((symbol) =>
-        available.has(symbol)
-      )
-    );
-    this.selectedSymbols.value = next;
-  }
-
-  private pushHistory(command: Command) {
-    this.undoManager.execute(command);
-    this.historyVersion.value++;
-  }
-
-  undo() {
-    if (!this.undoManager.canUndo) return;
-    this.undoManager.undo();
-    this.normalizeSelection();
-    this.historyVersion.value++;
-  }
-
-  redo() {
-    if (!this.undoManager.canRedo) return;
-    this.undoManager.redo();
-    this.normalizeSelection();
-    this.historyVersion.value++;
-  }
-
-  availableStocks() {
-    const current = new Set(this.stocks.value.map((stock) => stock.symbol));
-    return GLOBAL_TICKER_DIRECTORY.filter((stock) => !current.has(stock.symbol));
-  }
-
-  addVerifiedStock(resolved: ResolvedAsset) {
-    if (!this.canAdd.value) return;
-    const cleanSymbol = resolved.symbol.trim().toUpperCase();
-    if (this.stocks.value.some((s) => s.symbol === cleanSymbol)) {
-      this.selectedSymbols.value = new Set([cleanSymbol]);
-      this.viewMode.value = "chart";
-      return;
-    }
-
-    const open = Number((resolved.price - resolved.change).toFixed(2));
-    const newStock: Stock = {
-      symbol: cleanSymbol,
-      name: resolved.name,
-      sector: resolved.sector,
-      currency: resolved.currency,
-      price: resolved.price,
-      change: resolved.change,
-      percentChange: resolved.percentChange,
-      open,
-      dayHigh: Math.max(resolved.price, open),
-      dayLow: Math.min(resolved.price, open),
-      volume: 0,
-      peRatio: 0,
-      date: new Date().toISOString(),
-      mcap: "—",
-      history: [],
-      intraday: [],
-      synced: true,
-    };
-
-    this.addStock(newStock);
-    this.syncSingleStock(newStock.symbol);
-  }
-
-  addStockBySymbol(symbol: string) {
-    if (!this.canAdd.value) return;
-    const cleanSymbol = symbol.trim().toUpperCase();
-    if (!cleanSymbol) return;
-
-    if (this.stocks.value.some((s) => s.symbol === cleanSymbol)) {
-      this.selectedSymbols.value = new Set([cleanSymbol]);
-      this.viewMode.value = "chart";
-      return;
-    }
-
-    const existingInCatalog = stockRecords.find((s) => s.symbol === cleanSymbol);
-    const stock = { ...(existingInCatalog ?? createStockFromTicker(cleanSymbol)), synced: false };
-    this.addStock(stock);
-    this.syncSingleStock(stock.symbol);
-  }
+  // --- Watchlist ---
 
   private addStock(stock: Stock) {
-    const insertIndex = this.stocks.value.length;
-
-    const doAdd = () => {
-      setStarterUntouched(false);
-      const next = this.stocks.value.slice();
-      next.splice(insertIndex, 0, stock);
-      this.stocks.value = next;
-      this.selectedSymbols.value = new Set([stock.symbol]);
-      this.viewMode.value = "chart";
-      this.save();
-      if (this.user.value) {
-        supabase.from("watchlists").insert({ user_id: this.user.value.id, symbol: stock.symbol }).then();
-      }
-    };
-
-    const undoAdd = () => {
-      const next = this.stocks.value.slice();
-      next.splice(insertIndex, 1);
-      this.stocks.value = next;
-      this.normalizeSelection();
-      this.save();
-      if (this.user.value) {
-        supabase.from("watchlists").delete().match({ user_id: this.user.value.id, symbol: stock.symbol }).then();
-      }
-    };
-
-    this.pushHistory({ do: doAdd, undo: undoAdd });
-    doAdd();
+    write(STARTER_KEY, false);
+    this.stocks.value = [...this.stocks.value, stock];
+    if (this.user.value) void supabase.from("watchlists").insert({ user_id: this.user.value.id, symbol: stock.symbol }).then();
+    void this.syncNew([stock]);
   }
 
-  addRandomStock() {
-    if (!this.canAdd.value) return;
-
-    const available = this.availableStocks();
-    if (available.length === 0) return;
-
-    const pick = available[Math.floor(Math.random() * available.length)];
-    this.addStockBySymbol(pick.symbol);
-  }
-
-  deleteSelectedStocks() {
-    if (!this.canDelete.value) return;
-
-    const previousStocks = this.stocks.value.slice();
-    const previousSelection = new Set(this.selectedSymbols.value);
-    const symbolsToDelete = new Set(previousSelection);
-
-    const selectedIndexes = previousStocks
-      .map((stock, index) => ({ stock, index }))
-      .filter(({ stock }) => previousSelection.has(stock.symbol))
-      .map(({ index }) => index)
-      .sort((a, b) => a - b);
-
-    if (selectedIndexes.length === 0) return;
-
-    const topMostDeleted = selectedIndexes[0];
-
-    const doDelete = () => {
-      setStarterUntouched(false);
-      const next = this.stocks.value.filter(
-        (stock) => !symbolsToDelete.has(stock.symbol)
-      );
-      this.stocks.value = next;
-
-      if (next.length === 0) {
-        this.selectedSymbols.value = new Set();
-      } else {
-        const nextIndex = Math.max(0, Math.min(topMostDeleted - 1, next.length - 1));
-        this.selectedSymbols.value = new Set([next[nextIndex].symbol]);
-        this.viewMode.value = "chart";
-      }
-      this.save();
-      if (this.user.value) {
-        for (const sym of symbolsToDelete) {
-          supabase.from("watchlists").delete().match({ user_id: this.user.value.id, symbol: sym }).then();
-        }
-      }
-    };
-
-    const undoDelete = () => {
-      this.stocks.value = previousStocks.slice();
-      this.selectedSymbols.value = new Set(previousSelection);
-      if (previousSelection.size === 1) {
-        this.viewMode.value = "chart";
-      }
-      this.save();
-      if (this.user.value) {
-        for (const sym of symbolsToDelete) {
-          supabase.from("watchlists").insert({ user_id: this.user.value.id, symbol: sym }).then();
-        }
-      }
-    };
-
-    this.pushHistory({ do: doDelete, undo: undoDelete });
-    doDelete();
-  }
-
-  clearSelection() {
-    if (this.selectedSymbols.value.size === 0) return;
-    const before = new Set(this.selectedSymbols.value);
-
-    const doClear = () => {
-      this.selectedSymbols.value = new Set();
-    };
-
-    const undoClear = () => {
-      this.selectedSymbols.value = new Set(before);
-      if (before.size === 1) {
-        this.viewMode.value = "chart";
-      }
-    };
-
-    this.pushHistory({ do: doClear, undo: undoClear });
-    doClear();
-  }
-
-  clickStock(symbol: string, withShift: boolean) {
-    const exists = this.stocks.value.some((stock) => stock.symbol === symbol);
-    if (!exists) {
-      this.addStockBySymbol(symbol);
-      return;
+  addListing(listing: Listing) {
+    if (!this.stocks.value.some((stock) => stock.symbol === listing.symbol)) {
+      if (!this.canAdd.value) return this.showToast(`Your watchlist is full (${MAX_STOCKS} stocks).`);
+      this.addStock(newStock(listing));
     }
+    this.searchQuery.value = "";
+    this.open(listing.symbol);
+  }
 
-    const before = new Set(this.selectedSymbols.value);
-    const after = new Set(before);
+  removeStock(symbol: string) {
+    const before = this.stocks.value;
+    const removed = before.find((stock) => stock.symbol === symbol);
+    if (!removed) return;
+    if (this.positions.value.some((position) => position.symbol === symbol)) {
+      return this.showToast(`You own ${symbol}. Sell your shares before removing it.`);
+    }
+    write(STARTER_KEY, false);
+    this.stocks.value = before.filter((stock) => stock !== removed);
+    if (this.user.value) void supabase.from("watchlists").delete().match({ user_id: this.user.value.id, symbol }).then();
+    this.open(null);
+    this.showToast(`Removed ${symbol}.`, () => {
+      if (this.stocks.value.some((stock) => stock.symbol === symbol)) return;
+      this.addStock(removed);
+      this.open(symbol);
+    });
+  }
 
-    if (withShift) {
-      if (after.has(symbol)) after.delete(symbol);
-      else after.add(symbol);
+  /** Everything owned stays on the watchlist, which is where its price comes from. */
+  private listHoldings() {
+    const listed = new Set(this.stocks.value.map((stock) => stock.symbol));
+    const missing = this.positions.value.filter((position) => !listed.has(position.symbol)).map((position) => stockFromSymbol(position.symbol));
+    if (missing.length === 0) return;
+    this.stocks.value = [...this.stocks.value, ...missing];
+    void this.syncNew(missing);
+  }
+
+  // --- The paper-trading account ---
+
+  private async loadGuest() {
+    this.savedBalance.value = null;
+    const saved = read<GuestAccount>(GUEST_KEY);
+    if (saved) {
+      this.trades.value = saved.trades;
+      this.isSample.value = saved.isSample;
+      this.isAccountLoading.value = false;
+      this.listHoldings();
     } else {
-      if (before.size === 1 && before.has(symbol)) {
-        after.clear();
-      } else {
-        after.clear();
-        after.add(symbol);
-      }
+      await this.loadSample();
     }
-
-    const changed =
-      before.size !== after.size ||
-      Array.from(before).some((entry) => !after.has(entry));
-
-    if (!changed) return;
-
-    const doSelect = () => {
-      this.selectedSymbols.value = new Set(after);
-      if (after.size === 1) {
-        this.viewMode.value = "chart";
-      }
-    };
-
-    const undoSelect = () => {
-      this.selectedSymbols.value = new Set(before);
-      if (before.size === 1) {
-        this.viewMode.value = "chart";
-      }
-    };
-
-    this.pushHistory({ do: doSelect, undo: undoSelect });
-    doSelect();
   }
 
-  handleShortcut(key: string) {
-    const k = key.toLowerCase();
-    const valid = ["a", "d", "c", "u", "r"].includes(k);
-    if (!valid) return;
+  async loadSample() {
+    this.isAccountLoading.value = true;
+    const trades = await buildSampleTrades();
+    // Signed in while the sample was loading
+    if (this.user.value) return;
+    this.trades.value = trades ?? [];
+    this.isSample.value = trades !== null;
+    this.sampleFailed.value = trades === null;
+    this.isAccountLoading.value = false;
+    if (trades) this.saveGuest();
+    this.listHoldings();
+  }
 
-    if (k === "a") {
-      this.addRandomStock();
-      return;
+  startFresh() {
+    this.trades.value = [];
+    this.isSample.value = false;
+    this.sampleFailed.value = false;
+    this.saveGuest();
+  }
+
+  private saveGuest() {
+    write(GUEST_KEY, { trades: this.trades.value, isSample: this.isSample.value } satisfies GuestAccount);
+  }
+
+  private async loadAccount() {
+    this.isAccountLoading.value = true;
+    await Promise.all([this.loadAccountTrades(), this.loadAccountWatchlist()]);
+    this.isAccountLoading.value = false;
+    this.listHoldings();
+  }
+
+  private async loadAccountTrades() {
+    const id = this.user.value?.id;
+    if (!id) return;
+    const [profile, positions, transactions] = await Promise.all([
+      supabase.from("profiles").select("cash_balance").eq("id", id).single(),
+      supabase.from("positions").select("symbol, quantity, average_cost").eq("user_id", id),
+      supabase.from("transactions").select("*").eq("user_id", id).order("created_at", { ascending: true }),
+    ]);
+    if (this.user.value?.id !== id) return;
+    if (profile.error || positions.error || transactions.error) {
+      this.showToast("Your portfolio couldn’t be loaded. Refresh to try again.");
     }
-    if (k === "d") {
-      this.deleteSelectedStocks();
-      return;
+    this.isSample.value = false;
+    this.trades.value = (transactions.data ?? []).map((row) => ({ ...row, quantity: Number(row.quantity), price: Number(row.price) }) as Trade);
+    this.savedBalance.value = {
+      cash: Number(profile.data?.cash_balance ?? STARTING_CASH_CAD),
+      positions: (positions.data ?? [])
+        .map((row) => ({ symbol: row.symbol, quantity: Number(row.quantity), average_cost: Number(row.average_cost) }))
+        .filter((position) => position.quantity > 0),
+    };
+  }
+
+  private async loadAccountWatchlist() {
+    const id = this.user.value?.id;
+    if (!id) return;
+    const { data } = await supabase.from("watchlists").select("symbol").order("created_at", { ascending: true });
+    if (!data || this.user.value?.id !== id) return;
+    const saved: string[] = data.map((row) => row.symbol);
+    // The starter list is only an example, so it never gets added to a real one
+    const local = saved.length > 0 && read<boolean>(STARTER_KEY) ? [] : this.stocks.value.map((stock) => stock.symbol);
+    write(STARTER_KEY, false);
+    const unsaved = local.filter((symbol) => !saved.includes(symbol));
+    if (unsaved.length > 0) await supabase.from("watchlists").insert(unsaved.map((symbol) => ({ user_id: id, symbol })));
+
+    const known = new Map(this.stocks.value.map((stock) => [stock.symbol, stock]));
+    this.stocks.value = [...saved, ...unsaved].map((symbol) => known.get(symbol) ?? stockFromSymbol(symbol));
+    void this.syncNew(this.stocks.value);
+  }
+
+  /** A stock's price per share in CAD, rounded the way the account stores it, or null before there is one. */
+  priceInCad(stock: Stock): number | null {
+    if (stock.synced === false) return null;
+    if (getStockExpectedCurrency(stock.symbol, stock.sector, stock.currency) === "CAD") return roundCents(stock.price);
+    return this.usdToCad.value === null ? null : roundCents(stock.price * this.usdToCad.value);
+  }
+
+  /** Buys or sells at the current price. Returns what went wrong, or null. */
+  async placeTrade(stock: Stock, trade_type: Trade["trade_type"], quantity: number): Promise<string | null> {
+    const price = this.priceInCad(stock);
+    if (price === null) return "There’s no price for this stock yet.";
+    const order = { symbol: stock.symbol, trade_type, quantity, price };
+
+    if (this.user.value) {
+      // A database trigger settles the order, and refuses one the account can't cover
+      const { error } = await supabase.from("transactions").insert({ user_id: this.user.value.id, ...order });
+      if (error) return error.message;
+      await this.loadAccountTrades();
+    } else {
+      const problem = tradeProblem(this.trades.value, order);
+      if (problem) return problem;
+      this.trades.value = [...this.trades.value, { id: crypto.randomUUID(), created_at: new Date().toISOString(), ...order }];
+      this.saveGuest();
     }
-    if (k === "c") {
-      this.clearSelection();
-      return;
-    }
-    if (k === "u") {
-      this.undo();
-      return;
-    }
-    if (k === "r") {
-      this.redo();
-    }
+    this.listHoldings();
+    this.showToast(`${trade_type === "BUY" ? "Bought" : "Sold"} ${quantity} ${quantity === 1 ? "share" : "shares"} of ${stock.symbol}.`);
+    return null;
   }
 }
 

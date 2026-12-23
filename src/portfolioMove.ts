@@ -1,0 +1,136 @@
+// Splits what a portfolio gained or lost, in dollars, into the market, sectors, the companies themselves, the
+// exchange rate and the timing of trades. The parts always add up to the change in the account's value.
+import type { DailyClose, DaySplit } from "./attribution";
+import { signedShares, type Trade } from "./ledger";
+
+export type MoneyParts = {
+  market: number;
+  sector: number;
+  own: number;
+  /** From the US dollar moving against the Canadian one */
+  currency: number;
+  /** From buying or selling at a different price than the day ended on */
+  timing: number;
+};
+
+export type HoldingDay = MoneyParts & {
+  date: string;
+  /** What the shares were worth at the end of the day, in CAD */
+  worth: number;
+  /** The company's own part as a multiple of its usual size that day */
+  strays: number;
+};
+
+export type HoldingInput = {
+  trades: Trade[];
+  closes: DailyClose[];
+  days: DaySplit[];
+  isUsd: boolean;
+  /** Broad funds move with the market by definition */
+  isBroadFund?: boolean;
+};
+
+export const NO_PARTS: MoneyParts = { market: 0, sector: 0, own: 0, currency: 0, timing: 0 };
+const PART_KEYS = Object.keys(NO_PARTS) as (keyof MoneyParts)[];
+
+export function addParts(all: MoneyParts[]): MoneyParts {
+  const sum = { ...NO_PARTS };
+  for (const parts of all) for (const key of PART_KEYS) sum[key] += parts[key];
+  return sum;
+}
+export const totalOf = (parts: MoneyParts) => PART_KEYS.reduce((sum, key) => sum + parts[key], 0);
+
+const etDate = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" });
+const dayOfTrade = (trade: Trade) => etDate.format(new Date(trade.created_at));
+
+/** Reads a series on any date, using the last value before it when that day has none. */
+export function lookup(series: DailyClose[]): (date: string) => number {
+  return (date) => {
+    let low = 0;
+    let high = series.length - 1;
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2);
+      if (series[middle].date <= date) low = middle;
+      else high = middle - 1;
+    }
+    return series[low]?.close ?? NaN;
+  };
+}
+
+/** What a holding gained or lost each trading day since it was first bought, in CAD. */
+export function holdingHistory({ trades, closes, days, isUsd, isBroadFund }: HoldingInput, usdToCad: DailyClose[]): HoldingDay[] {
+  if (trades.length === 0 || closes.length === 0) return [];
+  const priceOn = lookup(closes);
+  const rateOn = isUsd ? lookup(usdToCad) : () => 1;
+  const orders = trades.map((trade) => ({ day: dayOfTrade(trade), shares: signedShares(trade), price: trade.price })).sort((a, b) => a.day.localeCompare(b.day));
+
+  // Days too early to split, or that one exchange was closed on, still count: as the stock's own move
+  const plain = (from: string, date: string) => {
+    const total = priceOn(date) / priceOn(from) - 1;
+    return { from, date, total, market: 0, sector: 0, own: total, usual: Infinity };
+  };
+  const first = days[0]?.from;
+  const last = days[days.length - 1]?.date;
+  const dates = closes.map((close) => close.date);
+  const before = dates.filter((date) => first === undefined || date <= first);
+  const after = last === undefined ? [] : dates.filter((date) => date >= last);
+  const consecutive = (list: string[]) => list.slice(1).map((date, i) => plain(list[i], date));
+  const steps = [...consecutive(before), ...days, ...consecutive(after)];
+
+  const history: HoldingDay[] = [];
+  let shares = 0;
+  let next = 0;
+  const lastDate = dates[dates.length - 1];
+  const settleUpTo = (date: string, value: number) => {
+    let timing = 0;
+    for (; next < orders.length && (orders[next].day <= date || date === lastDate); next++) {
+      shares += orders[next].shares;
+      timing += orders[next].shares * (value - orders[next].price);
+    }
+    return timing;
+  };
+  // The exchange rate keeps moving after the stock market closes, so the last day uses the latest one
+  const rateAt = (date: string) => (date === lastDate ? rateOn("9999-12-31") : rateOn(date));
+
+  const openingValue = priceOn(dates[0]) * rateAt(dates[0]);
+  const openingTiming = settleUpTo(dates[0], openingValue);
+  if (next > 0) history.push({ ...NO_PARTS, timing: openingTiming, date: dates[0], worth: shares * openingValue, strays: 0 });
+
+  for (const step of steps) {
+    if (next === 0 && orders[0].day > step.date && step.date !== lastDate) continue;
+    const held = shares;
+    const [priceBefore, priceAfter] = [priceOn(step.from), priceOn(step.date)];
+    const [rateBefore, rateAfter] = [rateAt(step.from), rateAt(step.date)];
+    const base = held * priceBefore * rateBefore;
+    const move = priceAfter / priceBefore - 1;
+    const parts = isBroadFund
+      ? { market: base * move, sector: 0, own: 0 }
+      : { market: base * step.market, sector: base * step.sector, own: base * (move - step.market - step.sector) };
+    const timing = settleUpTo(step.date, priceAfter * rateAfter);
+    history.push({
+      ...parts,
+      currency: held * priceAfter * (rateAfter - rateBefore),
+      timing,
+      date: step.date,
+      worth: shares * priceAfter * rateAfter,
+      strays: held > 0 && !isBroadFund ? Math.abs(step.own) / step.usual : 0,
+    });
+  }
+  return history;
+}
+
+/** What the same money would have gained by each date in one fund, bought and sold on the same days. */
+export function sameMoneyIn(fund: DailyClose[], trades: Trade[], dates: string[]): number[] {
+  const priceOn = lookup(fund);
+  const orders = trades.map((trade) => ({ day: dayOfTrade(trade), money: signedShares(trade) * trade.price })).sort((a, b) => a.day.localeCompare(b.day));
+  let units = 0;
+  let paid = 0;
+  let next = 0;
+  return dates.map((date, i) => {
+    for (; next < orders.length && (orders[next].day <= date || i === dates.length - 1); next++) {
+      units += orders[next].money / priceOn(orders[next].day);
+      paid += orders[next].money;
+    }
+    return units * priceOn(date) - paid;
+  });
+}

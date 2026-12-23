@@ -3,122 +3,80 @@
 [![Deploy](https://github.com/Tofaluu/track-market/actions/workflows/deploy.yml/badge.svg)](https://github.com/Tofaluu/track-market/actions/workflows/deploy.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**A stock market dashboard and research terminal for US and Canadian markets.** Build a watchlist of NYSE, NASDAQ, and TSX stocks, watch prices update live during market hours, scrub through interactive charts, generate AI research reports grounded in Google Search, and practice trading with a paper portfolio.
+**Was it your stock, or the whole market?** TrackMarket splits every gain and loss into the part the market explains, the part the sector explains, and the part that was the company itself.
 
-**[Try the live app →](https://trackmarket.dev)** A starter watchlist and a live chart load on your first visit, no account needed. Sign in to paper trade, and add a free Gemini key for AI research.
+**[Try it →](https://trackmarket.dev)** It opens on a sample portfolio with live prices. No account needed.
 
-![TrackMarket showing NVIDIA's intraday chart with the crosshair tooltip and a live watchlist](docs/screenshot-chart.png)
+![A portfolio's change for the day, split into the market, sectors, the companies themselves and the US dollar](docs/screenshot-portfolio.png)
 
-<table>
-  <tr>
-    <td><img src="docs/screenshot-search.png" alt="The Add a stock dialog with category filters and a directory of US and TSX listings" /></td>
-  </tr>
-  <tr>
-    <td align="center"><sub>Search a built-in ticker directory, or let Gemini identify any listed company by name</sub></td>
-  </tr>
-</table>
+## What it does
 
-## Features
+- **Explains your portfolio.** Each day, month or since you started: how much was the market, your sectors, your companies, and the US dollar. The parts add up to the change in your account, to the cent. A dashed line shows the same money in one world index fund.
+- **Explains any stretch of a chart.** Drag across a drop and see what caused it. A dashed line shows where the price would be if only the market and its sector had moved it, and circles mark the days the company moved on its own.
+- **Points to the news only when there is some to find.** When a company moves far more than it usually does on its own, its recent headlines appear beside it.
+- **Paper trading.** $100,000 CAD to practise with, at live prices, on any US or Canadian listing. It works without an account and stays in your browser. Sign in to keep it on every device.
+- **Research with sources.** With your own free Gemini key, ask why a stock moved this week. The prompt contains the exact split, so the answer explains only the company's own part, and every claim links to its page.
 
-- **Live quotes.** Prices refresh every 20 seconds during market hours (9:30 AM – 4:00 PM ET), once a minute outside them, and immediately when you return to the tab. Quotes come from Yahoo Finance, with Gemini as a fallback for anything Yahoo can't price.
-- **Interactive charts.** Hand-built SVG charts with a crosshair tooltip, seven timeframes (1D to all-time), a previous-close baseline, and day, 52-week, and volume stats. No charting library.
-- **AI equity research.** One click generates a company overview, a 2–5 year outlook, a risk audit, or an explanation of why the stock moved this week. You can also ask your own question. Every report is grounded in a live Google Search.
-- **Paper trading.** Sign in to start with $100,000 CAD in paper money. Buy and sell at live prices, track positions and all-time return, review your transaction history, and switch between CAD and USD at the live exchange rate.
-- **Cross-exchange search.** Filter a built-in directory of popular stocks and ETFs by category, or type any company name and have Gemini resolve its ticker, exchange, and currency.
-- **Undoable watchlist.** Shift-click to multi-select, use keyboard shortcuts, and undo or redo any edit. The watchlist syncs to your account when you're signed in.
-- **Keyboard and screen-reader friendly.** Dialogs trap focus and close on Escape, the chart scrubs with the arrow keys and carries a text summary, and up/down is never shown by colour alone.
+![NVIDIA over six months with a stretch selected and split into the US market, chip stocks and NVIDIA itself](docs/screenshot-chart.png)
 
-## Architecture
+## Does the split hold up?
+
+Each day is judged only by the 250 trading days before it. Over 73 companies and 27,674 days:
+
+| Method | Daily movement explained (middle company) |
+|---|---|
+| Subtract the index from the stock | 11.5% |
+| Market part | 12.8% |
+| **Market and sector parts** | **43.2%** |
+
+It does well where a sector moves together (ExxonMobil 83%) and poorly for companies that go their own way (GameStop 1%). [docs/attribution.md](docs/attribution.md) covers the method and what it can't tell you, and `npx vite-node scripts/check-attribution.ts` reruns the check on current prices.
+
+## How it works
 
 ```mermaid
 flowchart LR
-    subgraph Browser["Browser (Preact + Signals)"]
-        Store["Signals store<br/>watchlist · portfolio · UI"]
-        Sync["Sync scheduler<br/>market-hours aware"]
-        Chart["SVG chart"]
-        Research["AI research view"]
-    end
-
-    Sync --> Store
-    Store --> Chart
-    Store -- quotes --> Proxy["Cloudflare Worker<br/>CORS proxy"] --> Yahoo["Yahoo Finance"]
-    Store -. "fallback quotes" .-> Gemini["Gemini 3.8 Flash<br/>+ Google Search grounding"]
-    Research -- "prompt + verified 5-day prices" --> Gemini
-    Store <--> Supabase[("Supabase<br/>Auth · watchlists · trades")]
-    Supabase --> Trigger["Postgres trigger<br/>validates trades,<br/>updates positions + cash"]
+    Yahoo["Yahoo Finance"] --> Proxy["Cloudflare Worker<br/>adds CORS headers"]
+    Proxy -- "daily closes: stock, market, sector, USD/CAD" --> Split["attribution.ts<br/>splits each day"]
+    Trades["Trades<br/>browser, or Supabase when signed in"] --> Move["portfolioMove.ts<br/>splits each dollar"]
+    Split --> Move
+    Split --> Chart["Stock chart"]
+    Move --> Portfolio["Portfolio screen"]
+    Split -- "this week's exact split" --> Gemini["Gemini + Google Search"]
 ```
 
-### Design decisions
+- **The split is arithmetic, not AI.** [`attribution.ts`](src/attribution.ts) fits the stock to its market, then what's left to its sector's own movement. [`portfolioMove.ts`](src/portfolioMove.ts) turns that into dollars, adding exchange rates and trades made partway through a day. Both are pure functions, tested on made-up stocks whose true parts are known.
+- **The parts must add up.** A test buys and sells two stocks in two currencies over 300 days and checks that the parts equal the account's gain to the cent.
+- **The market calendar is worked out, not looked up.** [`marketHours.ts`](src/marketHours.ts) covers New York holidays and early closes, tested against the exchange's published 2026 and 2027 calendars.
+- **No made-up numbers.** Rows show a placeholder until a real price arrives, and a portfolio missing one price shows an error rather than a wrong total. Yahoo leaves the newest day out of its daily history until the next morning, so it's filled in from the live quote.
+- **No server of my own.** It's a static site. Signed-in trades are checked and settled by a Postgres trigger. The browser supplies the trade price, which is fine for paper money but wouldn't be for real money.
 
-- **No backend of my own.** It's a static app on GitHub Pages. Yahoo Finance doesn't send CORS headers, so quotes go through a small Cloudflare Worker that adds them. In development, the Vite dev server proxies `/api/yahoo` instead. Every quote request tries its endpoints in order with a 4-second timeout.
-- **Only changed rows re-render.** All state lives in one store ([`src/state.ts`](src/state.ts)) built from `@preact/signals`. When a quote arrives, rows whose price didn't move keep the same object, and the memoized watchlist rows skip rendering, so polling every 20 seconds stays cheap even with 50 stocks.
-- **No fake numbers.** The starter watchlist and newly added stocks show a loading skeleton until their first real quote arrives, rather than a stale catalogue price, and the trade form won't place an order until then.
-- **Trades settle in the database.** The client only inserts a row into `transactions`. A Postgres trigger rejects the trade if the user lacks the cash or shares, otherwise it updates `positions` and the cash balance, and the client then reloads its portfolio. The trading rules therefore live in one place.
-- **Money is rounded before it's compared.** The ledger is stored in CAD at two decimal places. USD prices are converted and rounded the same way on the trade form and in the portfolio total. Before that, sub-cent differences between the two showed up as small "ghost" profits.
-- **Ground the model in real numbers.** The "past week" report fetches Yahoo's 5-day series first and puts the exact start price, end price, and range into the prompt. The model then explains the move instead of guessing it. Every prompt also includes today's date in ET, so the model searches for current facts rather than relying on its training data.
-- **A written design system.** [`DESIGN.md`](DESIGN.md) documents the tokens and rules: cool neutrals for the interface, green and red only for price direction, IBM Plex Sans with tabular numerals, and hairlines instead of shadows. Shared button, input and segmented-control classes live in [`src/components/ui.ts`](src/components/ui.ts).
-- **Undo as commands.** Watchlist edits and selections are `{ do, undo }` commands ([`src/undo.ts`](src/undo.ts)), and each one also mirrors its change to Supabase. Undoing a delete therefore restores it in your account too.
+Built with Preact, Signals, TypeScript, Vite and Tailwind CSS. The charts are hand-written SVG. [`DESIGN.md`](DESIGN.md) has the visual rules.
 
-## Tech stack
+## Run it
 
-| Layer | Tools |
-|---|---|
-| Frontend | Preact 10, @preact/signals, TypeScript, Vite 7, Tailwind CSS 4 (tokens via `@theme`), IBM Plex Sans, marked |
-| Market data | Yahoo Finance chart API via a Cloudflare Worker proxy |
-| AI | Google Gemini 3.8 Flash with Google Search grounding |
-| Data & auth | Supabase Auth + Postgres (watchlists, positions, transactions) |
-| Testing & CI | Vitest, GitHub Actions → GitHub Pages |
-
-## Project structure
-
-```
-src/
-  state.ts            Signals store: watchlist, portfolio, sync, undo/redo
-  undo.ts             command-pattern undo manager
-  stocks.ts           stock model and currency detection
-  tickerDatabase.ts   built-in directory of US and TSX tickers
-  services/
-    yahooFinance.ts   quotes and chart series, with endpoint fallback
-    gemini.ts         search-grounded quotes, ticker resolution, research prompts
-    smartSync.ts      market-hours-aware polling schedule
-    supabase.ts       Supabase client
-  components/         toolbar, watchlist/portfolio, chart, research view, dialogs
-    ui.ts             shared button, input and segmented-control classes
-    Dialog.tsx        focus-trapping dialog shell used by every modal
-DESIGN.md             design tokens and rules
-```
-
-## Running locally
-
-Requires Node.js 22+.
+Needs Node.js 22 or newer.
 
 ```bash
 git clone https://github.com/Tofaluu/track-market.git
 cd track-market
 npm install
-cp .env.local.example .env.local   # add your Supabase URL and publishable key
 npm run dev
 ```
 
-Open http://localhost:5173. Quotes and charts work right away through the dev server's Yahoo proxy. For AI research and name search, get a free key from [Google AI Studio](https://aistudio.google.com/app/apikey) and paste it under the ⚙️ settings button. The key is stored only in your browser and sent directly to Google.
+Everything except signing in works straight away. For accounts, copy `.env.local.example` to `.env.local` and add a Supabase URL and publishable key.
 
-### Keyboard shortcuts
+```bash
+npm test           # the split, ledger, calendar, and recorded Yahoo replies
+npm run test:e2e   # the app in a real browser, against a made-up market
+```
 
 | Key | Action |
 |---|---|
-| `Delete` / `Shift+D` | Remove selected stocks |
-| `Shift+A` | Add a random stock |
-| `Shift+C` | Clear selection |
-| `Shift+U` / `Shift+R` | Undo / redo |
+| `/` | Search |
+| `J` / `K` | Next / previous stock |
+| Arrow keys on a chart | Read each point; `Enter` selects it, `Shift+Enter` extends to it |
 
-## Testing
-
-```bash
-npm test         # Vitest: sync schedule, Yahoo parsing and fallback, currency detection, undo
-npm run build    # type-checks with tsc, then builds
-```
-
-Every push to `main` runs the tests, builds, and deploys to GitHub Pages.
+Prices come from Yahoo Finance's unofficial API. Paper money only, and not financial advice.
 
 ## License
 

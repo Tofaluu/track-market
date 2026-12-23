@@ -8,6 +8,8 @@ export type Split = { total: number; market: number; sector: number; own: number
 
 export type DaySplit = Split & {
   date: string;
+  /** The trading day it's measured from, usually the one before */
+  from: string;
   /** How far the company's own part strays on a normal day (one standard deviation) */
   usual: number;
 };
@@ -65,6 +67,7 @@ export function splitDays(stock: DailyClose[], market: DailyClose[], sector?: Da
     const centre = mean(left);
     days.push({
       date: dates[i + 1],
+      from: dates[i],
       total: stockMoves[i],
       market: marketPart,
       sector: sectorPart,

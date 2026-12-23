@@ -2,16 +2,28 @@
 import { store } from "../state";
 
 export function Toast() {
-  const msg = store.toastMessage.value;
+  const toast = store.toast.value;
 
   return (
     <div class="pointer-events-none fixed bottom-12 right-4 z-[100]" role="status" aria-live="polite">
-      {msg && (
+      {toast && (
         <div
-          key={msg}
+          key={toast.message}
           class="toast-enter max-w-sm rounded-lg border border-line-strong bg-raised px-4 py-3 text-sm text-ink shadow-[0_12px_32px_-12px_rgb(0_0_0_/_0.6)]"
         >
-          {msg}
+          {toast.message}
+          {toast.undo && (
+            <button
+              type="button"
+              onClick={() => {
+                store.toast.value = null;
+                toast.undo!();
+              }}
+              class="pointer-events-auto ml-3 font-medium underline decoration-ink-faint underline-offset-[3px] hover:decoration-ink"
+            >
+              Undo
+            </button>
+          )}
         </div>
       )}
       <style>{`

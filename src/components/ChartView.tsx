@@ -1,16 +1,15 @@
-// Stock detail: live quote header, interactive Yahoo Finance price chart and key stats.
+// Price chart: explains the stretch on screen, or any part of it that's selected.
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { companyName, formatPercentChange, formatPrice, formatSignedChange, formatVolume } from "../format";
 import { standoutDays, type DaySplit } from "../attribution";
-import { fetchYahooChartSeries, tradingDay, type YahooChartPoint, type YahooHistoricalChart } from "../services/yahooFinance";
+import { fetchPriceChart, formatYahooSymbol, tradingDay, type ChartPoint, type PriceChart, type Timeframe } from "../services/yahooFinance";
 import { store } from "../state";
 import type { Stock } from "../stocks";
 import { btn, label, segment, segmented, size } from "./ui";
+import { Headlines } from "./Headlines";
 import { useMoveSplit } from "./useMoveSplit";
 import { usePriceTick } from "./usePriceTick";
 import { WhyItMoved } from "./WhyItMoved";
-
-type Timeframe = "1D" | "5D" | "1M" | "6M" | "1Y" | "5Y" | "ALL";
 
 const TIMEFRAMES: { value: Timeframe; long: string; when: string }[] = [
   { value: "1D", long: "today", when: "today" },
@@ -29,7 +28,7 @@ const DRAG_START_PX = 6;
 /** Point indexes on the chart; the same number twice is a single point. */
 type Selection = { from: number; to: number };
 
-const dayOf = (point: YahooChartPoint) => tradingDay(point.timestamp);
+const dayOf = (point: ChartPoint) => tradingDay(point.timestamp);
 const shortDate = (date: string) =>
   new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 
@@ -48,7 +47,7 @@ type ChartViewProps = {
 
 export function ChartView({ stock }: ChartViewProps) {
   const [timeframe, setTimeframe] = useState<Timeframe>("1D");
-  const [chartData, setChartData] = useState<YahooHistoricalChart | null>(null);
+  const [chartData, setChartData] = useState<PriceChart | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [hasError, setHasError] = useState(false);
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
@@ -86,7 +85,7 @@ export function ChartView({ stock }: ChartViewProps) {
     setHasError(false);
     setHoveredIndex(null);
     setSelection(null);
-    const result = await fetchYahooChartSeries(stock.symbol, tf, stock.sector, stock.currency);
+    const result = await fetchPriceChart(stock.symbol, tf, stock.sector, stock.currency);
     // A newer stock or timeframe was picked while this one loaded
     if (request !== requestRef.current) return;
     if (result && result.points.length > 0) {
@@ -122,7 +121,7 @@ export function ChartView({ stock }: ChartViewProps) {
   const baselinePrice = useMemo(() => {
     if (!chartData) return stock.price;
     // "All time" starts at the first price there is; everything else is measured from the close before it
-    return timeframe === "ALL" ? (points[0]?.price ?? stock.price) : chartData.previousClose;
+    return timeframe === "ALL" ? (points[0]?.price ?? stock.price) : chartData.startingClose;
   }, [chartData, timeframe, points, stock.price]);
 
   // How the stretch on screen, or the part of it that's selected, splits into market, sector and company
@@ -171,10 +170,10 @@ export function ChartView({ stock }: ChartViewProps) {
       ? chartData
         ? {
             price: chartData.currentPrice,
-            change: Number((chartData.currentPrice - chartData.previousClose).toFixed(2)),
+            change: Number((chartData.currentPrice - chartData.startingClose).toFixed(2)),
             percentChange:
-              chartData.previousClose > 0
-                ? Number((((chartData.currentPrice - chartData.previousClose) / chartData.previousClose) * 100).toFixed(2))
+              chartData.startingClose > 0
+                ? Number((((chartData.currentPrice - chartData.startingClose) / chartData.startingClose) * 100).toFixed(2))
                 : 0,
           }
         : null
@@ -218,12 +217,12 @@ export function ChartView({ stock }: ChartViewProps) {
       if (pt.price < min) min = pt.price;
       if (pt.price > max) max = pt.price;
     }
-    // In the 1D view, keep the previous-close baseline inside the scale
-    if (timeframe === "1D" && chartData?.previousClose) {
-      min = Math.min(min, chartData.previousClose);
-      max = Math.max(max, chartData.previousClose);
-    }
     const [lowest, highest] = [min, max];
+    // In the 1D view, keep the previous-close baseline inside the scale
+    if (timeframe === "1D" && chartData?.startingClose) {
+      min = Math.min(min, chartData.startingClose);
+      max = Math.max(max, chartData.startingClose);
+    }
     for (const price of expected) {
       min = Math.min(min, price);
       max = Math.max(max, price);
@@ -261,7 +260,7 @@ export function ChartView({ stock }: ChartViewProps) {
     }
 
     return { minPrice: lowest, maxPrice: highest, scaleX: sx, scaleY: sy, pathD: d, areaD: area, yTicks: ticks, xLabels: labels };
-  }, [points, expected, timeframe, chartData?.previousClose, plotWidth, plotHeight]);
+  }, [points, expected, timeframe, chartData?.startingClose, plotWidth, plotHeight]);
 
   const indexAtClientX = (clientX: number) => {
     const rect = containerRef.current!.getBoundingClientRect();
@@ -329,7 +328,7 @@ export function ChartView({ stock }: ChartViewProps) {
   const hoveredPoint = hoveredIndex !== null ? points[hoveredIndex] ?? null : null;
   const hovered = hoveredPoint && hoveredIndex !== null ? { x: scaleX(hoveredIndex), y: scaleY(hoveredPoint.price) } : null;
   const selected = selection && selectedPoint ? { x: scaleX(selection.to), y: scaleY(selectedPoint.price) } : null;
-  const prevCloseY = timeframe === "1D" && chartData?.previousClose ? scaleY(chartData.previousClose) : null;
+  const prevCloseY = timeframe === "1D" && chartData?.startingClose ? scaleY(chartData.startingClose) : null;
 
   const lineClass = isPositive ? "stroke-up" : "stroke-down";
   const gradientId = `chart-fill-${stock.symbol}`;
@@ -359,7 +358,7 @@ export function ChartView({ stock }: ChartViewProps) {
       : "";
 
   const stats: [string, string][] = [
-    [timeframe === "1D" ? "Prev close" : "Started at", chartData?.previousClose ? formatPrice(baselinePrice) : "—"],
+    [timeframe === "1D" ? "Prev close" : "Started at", chartData?.startingClose ? formatPrice(baselinePrice) : "—"],
     [
       "Day range",
       chartData?.dayLow && chartData?.dayHigh ? `${formatPrice(chartData.dayLow)} – ${formatPrice(chartData.dayHigh)}` : "—",
@@ -375,36 +374,10 @@ export function ChartView({ stock }: ChartViewProps) {
   ];
 
   return (
-    <div class="flex h-full min-h-0 flex-1 flex-col overflow-y-auto bg-canvas px-4 py-5 sm:px-6 ">
+    <div class="flex min-h-0 flex-1 flex-col overflow-y-auto bg-canvas px-4 py-5 sm:px-6">
       <header class="flex shrink-0 flex-wrap items-start justify-between gap-x-6 gap-y-4 pb-5">
-        {/* Keyed so switching stocks fades the new name and price in */}
         <div key={stock.symbol} class="enter-fade min-w-0">
-          <div class="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => (store.selectedSymbols.value = new Set())}
-              aria-label="Back to watchlist"
-              class={`${btn.ghost} -ml-2 h-8 w-8 md:hidden`}
-            >
-              <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2" aria-hidden="true">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" />
-              </svg>
-            </button>
-            <h2 class="truncate text-xl font-semibold tracking-[-0.01em] text-ink">{stock.name}</h2>
-          </div>
-          <p class="mt-0.5 text-sm text-ink-muted">
-            <span class="font-medium text-ink-soft">{stock.symbol}</span>
-            <span aria-hidden="true"> · </span>
-            {currency}
-            {stock.sector && (
-              <>
-                <span aria-hidden="true"> · </span>
-                {stock.sector}
-              </>
-            )}
-          </p>
-
-          <div class="mt-3 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
             <span class="text-3xl font-semibold tracking-[-0.02em] tabular-nums text-ink">
               {displayPrice === undefined ? (
                 "—"
@@ -439,24 +412,7 @@ export function ChartView({ stock }: ChartViewProps) {
           </div>
         </div>
 
-        <div class="flex flex-col items-end gap-3 max-sm:w-full max-sm:items-stretch">
-          <div class="flex gap-2 max-sm:order-2">
-            {/* Desktop switches views from the toolbar */}
-            <button type="button" onClick={() => store.setViewMode("ai")} class={`${btn.secondary} ${size.md} max-sm:flex-1 md:hidden`}>
-              Research
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                if (store.user.value) store.isTradeModalOpen.value = true;
-                else store.isAuthModalOpen.value = true;
-              }}
-              class={`${btn.primary} ${size.md} max-sm:flex-1`}
-            >
-              Trade
-            </button>
-          </div>
-          <div class={`${segmented} max-sm:order-1`} role="group" aria-label="Timeframe">
+          <div class={`${segmented} max-sm:w-full`} role="group" aria-label="Timeframe">
             {TIMEFRAMES.map((tf) => (
               <button
                 key={tf.value}
@@ -472,7 +428,6 @@ export function ChartView({ stock }: ChartViewProps) {
               </button>
             ))}
           </div>
-        </div>
       </header>
 
       {split.status === "ready" && explainedDays.length > 0 && (
@@ -481,8 +436,13 @@ export function ChartView({ stock }: ChartViewProps) {
           company={companyName(stock.name)}
           benchmarks={split.benchmarks}
           when={when}
-          newsLink={newsLink(companyName(stock.name), explainedDays[0].date, lastDay)}
+          newsLink={selection ? newsLink(companyName(stock.name), explainedDays[0].date, lastDay) : undefined}
         />
+      )}
+      {!selection && timeframe === "1D" && (
+        <div class="shrink-0 pb-4 empty:hidden">
+          <Headlines yahooSymbol={formatYahooSymbol(stock.symbol, stock.sector, stock.currency)} company={companyName(stock.name)} />
+        </div>
       )}
 
       <div
@@ -503,7 +463,7 @@ export function ChartView({ stock }: ChartViewProps) {
         onKeyDown={onKeyDown}
         onBlur={() => setHoveredIndex(null)}
         style={{ touchAction: "pan-y" }}
-        class="relative flex min-h-[240px] flex-1 cursor-crosshair select-none items-center justify-center overflow-hidden rounded-lg border border-line"
+        class="relative flex min-h-[260px] flex-1 cursor-crosshair select-none items-center justify-center overflow-hidden rounded-lg border border-line"
       >
         {summary && (
           <p id={`chart-summary-${stock.symbol}`} class="sr-only">
@@ -632,7 +592,7 @@ export function ChartView({ stock }: ChartViewProps) {
             aria-live="polite"
           >
             <div class="text-ink-subtle tabular-nums">
-              {hoveredPoint.dateStr}, {hoveredPoint.timeStr}
+              {canExplain || timeframe === "ALL" ? hoveredPoint.dateStr : `${hoveredPoint.dateStr}, ${hoveredPoint.timeStr}`}
             </div>
             <div class="mt-0.5 text-sm font-semibold tabular-nums text-ink">
               {formatPrice(hoveredPoint.price)} <span class="text-2xs font-normal text-ink-subtle">{currency}</span>
@@ -640,9 +600,6 @@ export function ChartView({ stock }: ChartViewProps) {
             <div class={`tabular-nums ${changeFor(hoveredPoint.price).abs >= 0 ? "text-up" : "text-down"}`}>
               {formatSignedChange(changeFor(hoveredPoint.price).abs)} ({formatPercentChange(changeFor(hoveredPoint.price).pct)})
             </div>
-            {hoveredPoint.volume !== undefined && hoveredPoint.volume > 0 && (
-              <div class="text-ink-subtle tabular-nums">Vol {formatVolume(hoveredPoint.volume)}</div>
-            )}
             <div class="mt-1 text-2xs text-ink-subtle">
               {selection?.to === hoveredIndex ? "Selected" : canExplain ? "Click for this day, drag for a stretch" : "Click or Enter to pin"}
             </div>

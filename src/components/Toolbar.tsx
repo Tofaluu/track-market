@@ -1,48 +1,34 @@
-// Top toolbar: brand, market session, watchlist actions, view switch, settings and account.
+// Top toolbar: brand, market session, settings and account.
 import { useState } from "preact/hooks";
 import { APP_TITLE } from "../constants";
 import { store } from "../state";
-import { AddStockModal } from "./AddStockModal";
 import { AiSettingsModal } from "./AiSettingsModal";
 import { supabase } from "../services/supabase";
-import { btn, segment, segmented, size } from "./ui";
-
-type ToolbarProps = {
-  onDelete: () => void;
-  onUndo: () => void;
-  onRedo: () => void;
-};
+import { btn, size } from "./ui";
 
 const iconButton = `${btn.ghost} h-8 w-8`;
 
-export function Toolbar({ onDelete, onUndo, onRedo }: ToolbarProps) {
+export function Toolbar() {
   const [isAiSettingsOpen, setIsAiSettingsOpen] = useState(false);
-  const canSingle = store.hasSingleSelection.value;
-  const mode = store.viewMode.value;
-  const selectedCount = store.selectedCount.value;
   const isOpen = store.isMarketOpen.value;
-  const holdsSelected = Array.from(store.selectedSymbols.value).some((sym) =>
-    store.positions.value.some((p) => p.symbol === sym && p.quantity > 0)
-  );
-
   return (
     <>
       <header class="relative z-20 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-line bg-surface px-3 md:px-4">
         <div class="flex min-w-0 items-center gap-4">
-          <div class="flex items-center gap-2 text-ink">
+          <button type="button" onClick={() => store.open(null)} aria-label={`${APP_TITLE}, go to your portfolio`} class="flex items-center gap-2 text-ink">
             <svg class="h-5 w-5 text-ink" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <rect x="3" y="3" width="18" height="18" rx="4" class="stroke-line-strong fill-raised/40" />
               <path d="M7 14l3-3 3 3 4-5" />
               <path d="M14 9h3v3" />
             </svg>
             <span class="text-[0.9375rem] font-semibold tracking-[-0.01em]">{APP_TITLE}</span>
-          </div>
+          </button>
 
           <div
             class="flex items-center gap-1.5 text-xs text-ink-muted"
             title={
               isOpen
-                ? "NYSE, NASDAQ and TSX are open (9:30 AM – 4:00 PM ET)"
+                ? "NYSE, NASDAQ and TSX are open now"
                 : "Markets are closed. Prices show the last close."
             }
           >
@@ -53,87 +39,23 @@ export function Toolbar({ onDelete, onUndo, onRedo }: ToolbarProps) {
         </div>
 
         <div class="flex shrink-0 items-center gap-1 md:gap-1.5">
-          <div class="hidden items-center md:flex">
-            <button
-              type="button"
-              onClick={onUndo}
-              disabled={!store.canUndo.value}
-              title="Undo (Shift+U)"
-              aria-label="Undo"
-              class={iconButton}
-            >
-              <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
-            </button>
-            <button
-              type="button"
-              onClick={onRedo}
-              disabled={!store.canRedo.value}
-              title="Redo (Shift+R)"
-              aria-label="Redo"
-              class={iconButton}
-            >
-              <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3l3 2.7"/></svg>
-            </button>
-          </div>
-
           <button
             type="button"
-            onClick={() => (store.isAddModalOpen.value = true)}
-            disabled={!store.canAdd.value}
-            title={store.canAdd.value ? "Add a stock to the watchlist" : "Watchlist is full (50 stocks)"}
-            aria-label="Add stock"
-            class={`${btn.secondary} ${size.md} max-md:w-8 max-md:px-0`}
+            onClick={() => {
+              const wasOpen = store.isListOpen.value;
+              store.open(null);
+              store.isListOpen.value = !wasOpen;
+            }}
+            class={`${btn.secondary} ${size.md} md:hidden`}
           >
-            <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
-              <path d="M12 5v14M5 12h14" />
-            </svg>
-            <span class="hidden md:inline">Add stock</span>
+            {store.isListOpen.value ? "Portfolio" : "Stocks"}
           </button>
-
-          <button
-            type="button"
-            onClick={onDelete}
-            disabled={!store.canDelete.value}
-            title={
-              holdsSelected
-                ? "You hold shares in this stock. Sell them before removing it."
-                : "Remove selected (Delete)"
-            }
-            aria-label={selectedCount > 1 ? `Remove ${selectedCount} selected stocks` : "Remove selected stock"}
-            class={`${btn.ghost} h-8 w-8 hover:text-down`}
-          >
-            <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M4 7h16M10 11v6M14 11v6M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12M9 7V4h6v3" />
-            </svg>
-          </button>
-
-          {/* Phones switch views from the stock header instead */}
-          <div class={`${segmented} ml-1 hidden md:flex`} role="group" aria-label="View">
-            <button
-              type="button"
-              onClick={() => store.setViewMode("chart")}
-              disabled={!canSingle}
-              aria-pressed={mode === "chart" && canSingle}
-              class={`${segment(mode === "chart" && canSingle)} h-7 disabled:cursor-not-allowed disabled:opacity-40`}
-            >
-              Chart
-            </button>
-            <button
-              type="button"
-              onClick={() => store.setViewMode("ai")}
-              disabled={!canSingle}
-              aria-pressed={mode === "ai" && canSingle}
-              class={`${segment(mode === "ai" && canSingle)} h-7 disabled:cursor-not-allowed disabled:opacity-40`}
-            >
-              Research
-            </button>
-          </div>
 
           <button
             type="button"
             onClick={() => setIsAiSettingsOpen(true)}
-            title="Gemini API key"
-            aria-label="Gemini API key settings"
+            title="Settings"
+            aria-label="Settings"
             class={iconButton}
           >
             <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -159,7 +81,7 @@ export function Toolbar({ onDelete, onUndo, onRedo }: ToolbarProps) {
             <button
               type="button"
               onClick={() => (store.isAuthModalOpen.value = true)}
-              class={`${btn.primary} ${size.md} ml-1`}
+              class={`${btn.secondary} ${size.md} ml-1`}
             >
               Sign in
             </button>
@@ -167,7 +89,6 @@ export function Toolbar({ onDelete, onUndo, onRedo }: ToolbarProps) {
         </div>
       </header>
 
-      <AddStockModal isOpen={store.isAddModalOpen.value} onClose={() => (store.isAddModalOpen.value = false)} />
       <AiSettingsModal isOpen={isAiSettingsOpen} onClose={() => setIsAiSettingsOpen(false)} />
     </>
   );

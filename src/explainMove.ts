@@ -1,6 +1,7 @@
 // Puts a split move into a sentence or two.
 import type { Split } from "./attribution";
 import type { Benchmarks } from "./benchmarks";
+import { totalOf, type MoneyParts } from "./portfolioMove";
 
 type Explained = Split & { usual: number };
 
@@ -9,6 +10,12 @@ export const formatPart = (part: number) => `${part >= 0 ? "+" : "−"}${Math.ab
 /** Names are written to start a row; mid-sentence only proper nouns keep their capital. */
 const midSentence = (name: string) => (/^(Canadian|Bitcoin)/.test(name) ? name : name[0].toLowerCase() + name.slice(1));
 
+/** The part that did most to push a move its way, or null when two did about as much. */
+function mainCause<T extends { size: number }>(parts: T[], direction: number): T | null {
+  const [first, second] = parts.map((part) => ({ part, push: part.size * direction })).sort((a, b) => b.push - a.push);
+  return first.push > 0 && first.push >= 1.3 * Math.max(0, second.push) ? first.part : null;
+}
+
 /** `when` finishes "Down 3.2%", as in "today" or "over the past month". */
 export function explainMove(split: Explained, company: string, benchmarks: Benchmarks, when: string): { headline: string; detail: string } {
   const percent = Math.abs(split.total * 100).toFixed(1);
@@ -16,14 +23,15 @@ export function explainMove(split: Explained, company: string, benchmarks: Bench
 
   const direction = Math.sign(split.total);
   const sectorName = benchmarks.sector && midSentence(benchmarks.sector.name);
-  const parts = [
-    { size: split.market * direction, text: `mostly ${midSentence(benchmarks.market.name)}` },
-    { size: split.sector * direction, text: `mostly ${sectorName} doing ${direction > 0 ? "better" : "worse"} than the market` },
-    { size: split.own * direction, text: `mostly ${company} itself` },
-  ].sort((a, b) => b.size - a.size);
-  // With two parts about the same size, "mostly" would be a guess
-  const isClear = parts[0].size > 0 && parts[0].size >= 1.3 * Math.max(0, parts[1].size);
-  const cause = percent === "0.0" ? "" : isClear ? parts[0].text : "with no single cause";
+  const main = mainCause(
+    [
+      { size: split.market, text: `mostly ${midSentence(benchmarks.market.name)}` },
+      { size: split.sector, text: `mostly ${sectorName} doing ${direction > 0 ? "better" : "worse"} than the market` },
+      { size: split.own, text: `mostly ${company} itself` },
+    ],
+    direction,
+  );
+  const cause = percent === "0.0" ? "" : (main?.text ?? "with no single cause");
 
   const strays = Math.abs(split.own) / (split.usual || Infinity);
   const ownPart = `${company}’s own part`;
@@ -35,4 +43,22 @@ export function explainMove(split: Explained, company: string, benchmarks: Bench
         : `${ownPart} is within its normal range.`;
 
   return { headline: cause ? `${headline}, ${cause}.` : `${headline}.`, detail };
+}
+
+/** The same for a whole portfolio, in dollars. `money` writes an amount without its sign. */
+export function explainPortfolio(parts: MoneyParts, before: number, when: string, money: (amount: number) => string): string {
+  const total = totalOf(parts);
+  if (Math.abs(total) < 0.5) return `Flat ${when}.`;
+  const main = mainCause(
+    [
+      { size: parts.market, text: "mostly the market" },
+      { size: parts.sector, text: "mostly the sectors you’re in" },
+      { size: parts.own, text: "mostly your companies themselves" },
+      { size: parts.currency, text: "mostly the US dollar" },
+      { size: parts.timing, text: "mostly the timing of your trades" },
+    ],
+    Math.sign(total),
+  );
+  const percent = Math.abs((total / before) * 100).toFixed(1);
+  return `${total > 0 ? "Up" : "Down"} ${money(Math.abs(total))} (${percent}%) ${when}, ${main?.text ?? "with no single cause"}.`;
 }

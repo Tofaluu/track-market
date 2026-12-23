@@ -1,8 +1,7 @@
-// Paper-trade dialog. Orders are inserted as transactions; a Postgres trigger settles them.
+// Paper-trade dialog.
 import { useState } from "preact/hooks";
 import { store } from "../state";
 import { formatPrice } from "../format";
-import { supabase } from "../services/supabase";
 import type { Stock } from "../stocks";
 import { Dialog, DialogHeader } from "./Dialog";
 import { btn, input, segment, segmented, size } from "./ui";
@@ -33,48 +32,29 @@ function TradeDialog({ stock, onClose }: { stock: Stock; onClose: () => void }) 
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
 
-  const rate = store.cadToUsdRate.value;
-  const isDisplayCad = store.displayCurrency.value === "CAD";
+  const rate = store.usdToCad.value;
+  const isDisplayCad = store.displayCurrency.value === "CAD" || rate === null;
   const currencyLabel = isDisplayCad ? "CAD" : "USD";
-  const isCadStock = stock.currency === "CAD" || stock.symbol.endsWith(".TO");
-  const priceAvailable = stock.synced !== false;
+  const price = store.priceInCad(stock);
+  const priceAvailable = price !== null;
+  const priceCad = price ?? 0;
+  const toDisplay = (cad: number) => (isDisplayCad ? cad : cad / rate);
 
-  // The ledger is in CAD, rounded to cents, so the order price matches what the database stores.
-  const priceCad = parseFloat((isCadStock ? stock.price : stock.price / rate).toFixed(2));
-  const toDisplay = (cad: number) => (isDisplayCad ? cad : cad * rate);
-
-  const numShares = Number.parseInt(shares, 10) || 0;
-  const cashCad = store.cashBalance.value;
+  const numShares = /^\d+$/.test(shares.trim()) ? Number(shares) : 0;
+  const cashCad = store.cash.value;
   const ownedShares = store.positions.value.find((p) => p.symbol === stock.symbol)?.quantity || 0;
-  const maxShares = tradeType === "BUY" ? Math.max(0, Math.floor(cashCad / (priceCad || 0.01))) : ownedShares;
+  const maxShares = tradeType === "BUY" ? priceAvailable ? Math.max(0, Math.floor(cashCad / priceCad)) : 0 : ownedShares;
   const exceedsLimit = numShares > maxShares;
 
   const handleSubmit = async (e: Event) => {
     e.preventDefault();
-    if (numShares <= 0 || !store.user.value || loading || !priceAvailable) return;
+    if (numShares <= 0 || loading || !priceAvailable) return;
     setLoading(true);
     setErrorMsg("");
-    try {
-      const { error } = await supabase.from("transactions").insert({
-        user_id: store.user.value.id,
-        symbol: stock.symbol,
-        trade_type: tradeType,
-        quantity: numShares,
-        price: priceCad,
-      });
-      // The settlement trigger rejects orders the account can't cover
-      if (error) throw error;
-
-      await store.loadSupabasePortfolio();
-      store.showToast(
-        `${tradeType === "BUY" ? "Bought" : "Sold"} ${numShares} ${numShares === 1 ? "share" : "shares"} of ${stock.symbol}.`
-      );
-      onClose();
-    } catch (err: any) {
-      setErrorMsg(err?.message || "The order didn’t go through. Try again.");
-    } finally {
-      setLoading(false);
-    }
+    const problem = await store.placeTrade(stock, tradeType, numShares).catch(() => "The order didn’t go through. Try again.");
+    setLoading(false);
+    if (problem) setErrorMsg(problem);
+    else onClose();
   };
 
   return (

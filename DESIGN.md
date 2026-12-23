@@ -1,6 +1,6 @@
 ---
 name: TrackMarket
-description: Live US and Canadian stock watchlist, charts, AI research and paper trading
+description: Splits every stock and portfolio move into the market, the sector and the company itself
 colors:
   canvas: "#0b0d10"
   surface: "#12151a"
@@ -156,7 +156,7 @@ A cool, near-black neutral ramp carries the whole interface. Two semantic hues m
 
 ## Layout
 
-A fixed app frame: a 56px toolbar, a 300px watchlist rail on the left, the detail pane filling the rest, and a 32px footer. Below the `md` breakpoint the rail and the detail pane become separate screens, and the toolbar drops undo/redo and the view switch. Spacing follows a 4px rhythm; groups sit 8–12px apart and sections 24px apart. The research view caps its two-column layout at 72rem.
+A fixed app frame: a 56px toolbar, a 300px rail on the left (portfolio, search, watchlist), the main pane filling the rest, and a 32px footer. Below the `md` breakpoint the portfolio, the list and a stock are separate screens. The portfolio keeps to a 56rem column so the sentence, the bars and the table read as one page. Spacing follows a 4px rhythm; groups sit 8–12px apart and sections 24–32px apart.
 
 ## Elevation & Depth
 
@@ -198,7 +198,10 @@ Gently rounded and consistent: 4px for small marks (keys, skeleton bars), 6px fo
 ### Dialogs
 - **Style:** Surface panel, Line Strong border, 12px radius and the Dialog shadow over a 70% black scrim. Every dialog traps focus, closes on Escape and returns focus to where it was opened.
 
-### Price chart (signature)
+### Breakdown (signature)
+- **Style:** one bar per part, drawn end to end so the last one ends on the total, with a hairline at zero. The company's own part is at full strength and the rest at 45%, because it's the one a reader can act on. A sentence above always says the same thing in words.
+
+### Price chart
 - **Style:** a hand-built SVG in an 8px Line frame. The line is 1.75px in Advance Green or Decline Red, over a 16%-to-transparent fill of the same hue. Gridlines are Line hairlines, and the previous close is a dashed Ink Faint line. The hover marker is a Canvas dot ringed in the direction colour, and the pinned point is a solid Desk White dot. Arrow keys scrub and Enter pins.
 
 ## Do's and Don'ts

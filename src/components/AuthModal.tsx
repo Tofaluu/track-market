@@ -68,14 +68,7 @@ function AuthDialog() {
 
   const close = () => {
     store.isAuthModalOpen.value = false;
-    store.authModalIntent.value = null;
     store.isPasswordRecovery.value = false;
-  };
-
-  const handleAuthSuccess = () => {
-    const intent = store.authModalIntent.value;
-    close();
-    if (intent === "portfolio") store.activeTab.value = "portfolio";
   };
 
   const handleSubmit = async (e: Event) => {
@@ -107,7 +100,7 @@ function AuthDialog() {
           window.history.replaceState(null, "", window.location.pathname + window.location.search);
         }
         store.showToast("Your password has been updated.");
-        handleAuthSuccess();
+        close();
         return;
       }
 
@@ -116,7 +109,7 @@ function AuthDialog() {
       if (mode === "login") {
         const { error } = await supabase.auth.signInWithPassword({ email, password });
         if (error) throw error;
-        handleAuthSuccess();
+        close();
         return;
       }
 
@@ -140,19 +133,14 @@ function AuthDialog() {
         options: { data: { username: cleanUsername } },
       });
       if (error) throw error;
-      store.showToast(`Welcome, ${cleanUsername}. You have $100,000 CAD in paper money to trade.`);
-      handleAuthSuccess();
+      store.showToast(`Welcome, ${cleanUsername}. You have $100,000 CAD to practise with.`);
+      close();
     } catch (err: any) {
       setErrorMsg(err?.message || "Something went wrong. Try again.");
     } finally {
       setLoading(false);
     }
   };
-
-  const intentCopy =
-    store.authModalIntent.value === "portfolio"
-      ? "Sign in to open your paper-trading portfolio."
-      : "Paper trade with $100,000 CAD and sync your watchlist.";
 
   const title =
     mode === "login"
@@ -168,7 +156,7 @@ function AuthDialog() {
       ? "Enter your account email and we’ll send you a link to set a new password."
       : mode === "reset"
         ? "Enter a new password for your TrackMarket account."
-        : intentCopy;
+        : "Keep your portfolio and watchlist on every device. A new account starts with $100,000 CAD.";
 
   return (
     <Dialog onClose={close} labelledBy="auth-title" width="max-w-sm">
