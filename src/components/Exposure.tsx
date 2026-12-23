@@ -26,7 +26,7 @@ export function Exposure({ holdings }: { holdings: PortfolioMoves["holdings"] })
   const shown = sources.filter((source) => source.share >= 0.01).slice(0, SHOWN);
   const top = shown[0];
   const topName = top.kind === "company" ? `${top.name} alone` : midSentence(top.name);
-  const bet = sources.find((source) => source.kind !== "market")!;
+  const bet = sources.find((source) => source.kind !== "market");
   const widest = Math.max(...shown.map((source) => source.share));
 
   return (
@@ -36,7 +36,7 @@ export function Exposure({ holdings }: { holdings: PortfolioMoves["holdings"] })
       </h3>
       <p class="mt-1 max-w-prose text-sm leading-relaxed text-ink-muted">
         {percent(top.share)} of the daily swings in what you own come from {topName}
-        {top !== bet && bet.share >= 0.15 ? `, and ${percent(bet.share)} from ${bet.kind === "company" ? `${bet.name} alone` : midSentence(bet.name)}` : ""}. If the market fell 10%, your
+        {bet && top !== bet && bet.share >= 0.15 ? `, and ${percent(bet.share)} from ${bet.kind === "company" ? `${bet.name} alone` : midSentence(bet.name)}` : ""}. If the market fell 10%, your
         stocks would usually fall about {Math.max(0, Math.round(follows * 10))}%.
       </p>
       <dl class="mt-4 grid grid-cols-[auto_1fr_auto] items-center gap-x-4 gap-y-2.5 text-sm">

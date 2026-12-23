@@ -5,9 +5,9 @@ import { MAX_STOCKS } from "./constants";
 import type { DailyClose } from "./attribution";
 import { localCurrency, tradesIn } from "./currency";
 import type { Imported, PastPrice } from "./importTrades";
-import { adjustForSplits, dayOfTrade, inOrder, lowestCash, roundCents, settle, signedShares, STARTING_CASH, tradeProblem, type Trade } from "./ledger";
+import { adjustForSplits, dayOfTrade, inOrder, lowestCash, roundPrice, settle, signedShares, STARTING_CASH, tradeProblem, type Trade } from "./ledger";
 import { isMarketOpen } from "./marketHours";
-import { buildSampleTrades, SAMPLE_SYMBOLS } from "./samplePortfolio";
+import { buildSampleTrades, sampleSymbols } from "./samplePortfolio";
 import { supabase } from "./services/supabase";
 import { fetchDailyCloses, fetchQuotes, searchListings, type Listing, type Quote, type StockSplit, type Timeframe } from "./services/yahooFinance";
 import { lookup } from "./portfolioMove";
@@ -38,7 +38,7 @@ function write(key: string, value: unknown) {
 }
 
 /** First-time visitors land on a working watchlist instead of an empty one. */
-export const STARTER_SYMBOLS = [...SAMPLE_SYMBOLS, "MSFT", "GOOGL"];
+export const starterSymbols = (currency: Currency) => [...sampleSymbols(currency), "MSFT", "GOOGL"];
 
 type Cash = { amount: number; currency: Currency };
 type GuestAccount = { trades: Trade[]; isSample: boolean; cash: Cash };
@@ -64,11 +64,11 @@ async function findStock(symbol: string): Promise<Stock> {
 }
 
 class StockStore {
-  private savedStocks = read<Stock[]>(WATCHLIST_KEY);
   private savedUi = read<{ displayCurrency?: Currency }>(UI_KEY);
+  private savedStocks = read<Stock[]>(WATCHLIST_KEY);
   private savedGuest = read<GuestAccount>(GUEST_KEY);
 
-  stocks = signal<Stock[]>(Array.isArray(this.savedStocks) ? this.savedStocks : STARTER_SYMBOLS.map(stockFromSymbol));
+  stocks = signal<Stock[]>(Array.isArray(this.savedStocks) ? this.savedStocks : starterSymbols(this.savedUi?.displayCurrency ?? localCurrency()).map(stockFromSymbol));
   /** Nothing selected means the portfolio is open. */
   selectedSymbol = signal<string | null>(null);
   timeframe = signal<Timeframe>("1D");
@@ -88,6 +88,10 @@ class StockStore {
   rates = signal<DailyClose[]>([]);
 
   user = signal<User | null>(null);
+  /** Signed in, but looking at the portfolio kept in this browser */
+  showsLocal = signal(false);
+  /** Whether the portfolio on screen is the one in the database, which can only be changed by trading now */
+  inAccount = computed(() => this.user.value !== null && !this.showsLocal.value);
   isAuthModalOpen = signal(false);
   isPasswordRecovery = signal(false);
   isTradeModalOpen = signal(false);
@@ -155,6 +159,7 @@ class StockStore {
       // Fires again on every token refresh, when nothing about the account has changed
       if (id === account) return;
       account = id;
+      this.showsLocal.value = false;
       // Supabase calls made inside this callback would wait on it forever
       setTimeout(() => void (id ? this.loadAccount() : this.loadGuest()));
     });
@@ -229,7 +234,7 @@ class StockStore {
     this.isSyncing.value = false;
     if (this.syncFailed.value) return;
     this.lastQuotesAt.value = new Date();
-    if (this.sampleFailed.value && !this.user.value) void this.loadSample();
+    if (this.sampleFailed.value && !this.inAccount.value) void this.loadSample();
   }
 
   private async syncNew(stocks: Stock[]) {
@@ -300,12 +305,23 @@ class StockStore {
     }
   }
 
+  /** Switches a signed-in visitor between their account's portfolio and the one in this browser. */
+  async switchPortfolio(showsLocal: boolean) {
+    this.showsLocal.value = showsLocal;
+    this.isAccountLoading.value = true;
+    if (showsLocal) return this.loadGuest();
+    this.sampleFailed.value = false;
+    await this.loadAccountTrades();
+    this.isAccountLoading.value = false;
+    void this.listHoldings();
+  }
+
   async loadSample() {
     this.isAccountLoading.value = true;
     const currency = this.displayCurrency.value;
     const trades = await buildSampleTrades(currency);
     // Signed in while the sample was loading
-    if (this.user.value) return;
+    if (this.inAccount.value) return;
     this.showGuest({ trades: trades ?? [], isSample: trades !== null, cash: { amount: STARTING_CASH, currency } });
     this.sampleFailed.value = trades === null;
     this.isAccountLoading.value = false;
@@ -400,7 +416,7 @@ class StockStore {
       supabase.from("profiles").select("cash_balance").eq("id", id).single(),
       supabase.from("transactions").select("*").eq("user_id", id).order("created_at", { ascending: true }),
     ]);
-    if (this.user.value?.id !== id) return;
+    if (this.user.value?.id !== id || !this.inAccount.value) return;
     if (profile.error || transactions.error) {
       this.showToast("Your portfolio couldn’t be loaded. Refresh to try again.");
     }
@@ -434,7 +450,7 @@ class StockStore {
     const rate = this.usdToCad.value;
     if (stock.synced === false || rate === null) return null;
     const isCad = getStockExpectedCurrency(stock.symbol, stock.sector, stock.currency) === "CAD";
-    return isCad ? { price: roundCents(stock.price), usd: stock.price / rate } : { price: roundCents(stock.price * rate), usd: stock.price };
+    return isCad ? { price: roundPrice(stock.price), usd: stock.price / rate } : { price: roundPrice(stock.price * rate), usd: stock.price };
   }
 
   /** Buys or sells now, or on a past day at the price given. Returns what went wrong, or null. */
@@ -443,7 +459,7 @@ class StockStore {
     if (paid === null) return "There’s no price for this stock yet.";
     const order = { symbol: stock.symbol, trade_type, quantity, price: paid.price };
 
-    if (this.user.value) {
+    if (this.inAccount.value && this.user.value) {
       // A database trigger settles the order, and refuses one the account can't cover
       const { error } = await supabase.from("transactions").insert({ user_id: this.user.value.id, ...order });
       if (error) return error.message;

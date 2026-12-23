@@ -1,0 +1,28 @@
+import { expect, it } from "vitest";
+import { benchmarksFor, isBroadFund } from "./benchmarks";
+import { GLOBAL_TICKER_DIRECTORY, stockFromSymbol } from "./tickerDatabase";
+
+const fundFor = (symbol: string, sector: string, currency = "USD") => benchmarksFor({ symbol, name: symbol, sector, currency })?.sector?.symbol;
+
+it("goes by Yahoo's sector, not by words inside the industry", () => {
+  expect(fundFor("TMO", "Diagnostics & Research · Healthcare")).toBe("XLV");
+  expect(fundFor("WELL", "REIT—Healthcare Facilities · Real Estate")).toBe("XLRE");
+  expect(fundFor("EBAY", "Internet Retail · Consumer Cyclical")).toBe("XLY");
+  expect(fundFor("MU", "Semiconductors · Technology")).toBe("SMH");
+  expect(fundFor("EAM.V", "Gold · Basic Materials", "CAD")).toBe("XGD.TO");
+});
+
+it("has a sector for every company in the directory", () => {
+  const missing = GLOBAL_TICKER_DIRECTORY.filter(({ symbol }) => {
+    const benchmarks = benchmarksFor(stockFromSymbol(symbol));
+    return benchmarks && !benchmarks.sector;
+  });
+  expect(missing).toEqual([]);
+});
+
+it("counts only whole-market funds as the market", () => {
+  const broad = (symbol: string, name = symbol) => isBroadFund({ symbol, name, sector: "ETF" });
+  expect(["VTI", "VOO", "XEQT.TO", "XIC.TO"].filter((symbol) => !broad(symbol))).toEqual([]);
+  expect(broad("BND", "Vanguard Total Bond Market Index Fund ETF Shares")).toBe(false);
+  expect(broad("XBI", "State Street SPDR S&P Biotech ETF")).toBe(false);
+});

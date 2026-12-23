@@ -21,6 +21,8 @@ export type HoldingMoves = {
   stock: Stock;
   history: HoldingDay[];
   closes: DailyClose[];
+  /** What a share is worth now, in the account's currency */
+  latestPrice: number;
   days: DaySplit[];
   /** The name of what its sector part follows */
   sector?: string;
@@ -97,14 +99,16 @@ export async function refreshPortfolio() {
     stocks.map(async (stock, i) => {
       const { closes } = histories[i];
       const { days, sector } = await splitOf(stock, closes, range);
+      const rates = ratesBetween(getStockExpectedCurrency(stock.symbol, stock.sector, stock.currency), currency, usdToCad);
+      const latestPrice = closes[closes.length - 1].close * (rates ? rates[rates.length - 1].close : 1);
       const history = holdingHistory({
         trades: trades.filter((trade) => trade.symbol === stock.symbol),
         closes,
         days,
-        rates: ratesBetween(getStockExpectedCurrency(stock.symbol, stock.sector, stock.currency), currency, usdToCad),
+        rates,
         isBroadFund: isBroadFund(stock),
       });
-      return { stock, history, closes, days, sector, isBroadFund: isBroadFund(stock) };
+      return { stock, history, closes, latestPrice, days, sector, isBroadFund: isBroadFund(stock) };
     }),
   );
   if (request !== latest) return;

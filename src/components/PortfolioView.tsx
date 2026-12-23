@@ -35,6 +35,21 @@ export function PortfolioView() {
   return (
     <div class="h-full overflow-y-auto">
       <div class="mx-auto max-w-4xl px-4 py-6 sm:px-6">
+        {store.user.value && (
+          <div class={`${segmented} mb-5 w-fit`} role="group" aria-label="Portfolio">
+            {[false, true].map((showsLocal) => (
+              <button
+                key={String(showsLocal)}
+                type="button"
+                aria-pressed={store.showsLocal.value === showsLocal}
+                onClick={() => store.showsLocal.value !== showsLocal && void store.switchPortfolio(showsLocal)}
+                class={`${segment(store.showsLocal.value === showsLocal)} h-7`}
+              >
+                {showsLocal ? "This browser" : "Your account"}
+              </button>
+            ))}
+          </div>
+        )}
         {isEmpty ? (
           <EmptyPortfolio />
         ) : moves === "failed" ? (
@@ -65,20 +80,20 @@ function EmptyPortfolio() {
     <div class="max-w-lg">
       <h2 class="text-xl font-semibold text-ink">See what your picks are really doing</h2>
       <p class="mt-1.5 text-sm text-ink-muted">
-        {store.user.value
+        {store.inAccount.value
           ? "You have $100,000 to practise with. Find a stock and choose Trade."
           : "Import the trades you’ve really made, or practise with $100,000: find a stock, choose Trade, and pick today or any past date."}
       </p>
       <div class="mt-5 flex flex-wrap gap-2">
-        {!store.user.value && (
+        {!store.inAccount.value && (
           <button type="button" onClick={() => (store.isImportOpen.value = true)} class={`${btn.primary} ${size.md}`}>
             Import trades
           </button>
         )}
-        <button type="button" onClick={focusSearch} class={`${store.user.value ? btn.primary : btn.secondary} ${size.md}`}>
+        <button type="button" onClick={focusSearch} class={`${store.inAccount.value ? btn.primary : btn.secondary} ${size.md}`}>
           Find a stock
         </button>
-        {!store.user.value && (
+        {!store.inAccount.value && (
           <button type="button" onClick={() => void store.showSample()} class={`${btn.secondary} ${size.md}`}>
             Show the sample
           </button>
@@ -245,7 +260,7 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
       <Exposure holdings={holdings} />
       <Holdings rows={rows} accountValue={values[last]} otherCurrency={otherCurrency} />
       <TradeHistory holdings={holdings} />
-      {!store.user.value && !store.isSample.value && (
+      {!store.inAccount.value && !store.isSample.value && (
         <div class="mt-6 flex flex-wrap gap-2">
           <button type="button" onClick={() => (store.isImportOpen.value = true)} class={`${btn.secondary} ${size.sm}`}>
             Import trades
@@ -267,6 +282,7 @@ type HoldingRow = { stock: PortfolioMoves["holdings"][number]["stock"]; parts: R
 function Holdings({ rows, accountValue, otherCurrency }: { rows: HoldingRow[]; accountValue: number; otherCurrency: string }) {
   const quantities = new Map(store.positions.value.map((position) => [position.symbol, position.quantity]));
   const cell = "py-2.5 pl-4 text-right tabular-nums";
+  const hasCurrency = rows.some((row) => Math.abs(row.parts.currency) >= 0.5);
   const amount = (value: number) => <span class={Math.abs(value) < 0.5 ? "text-ink-subtle" : value > 0 ? "text-up" : "text-down"}>{Math.abs(value) < 0.5 ? "—" : signed(value)}</span>;
   return (
     <section aria-labelledby="holdings-heading" class="mt-8">
@@ -282,7 +298,7 @@ function Holdings({ rows, accountValue, otherCurrency }: { rows: HoldingRow[]; a
             <th scope="col" class="hidden py-2 pl-4 text-right font-medium lg:table-cell">Market</th>
             <th scope="col" class="hidden py-2 pl-4 text-right font-medium lg:table-cell">Sector</th>
             <th scope="col" class="hidden py-2 pl-4 text-right font-medium sm:table-cell">Itself</th>
-            <th scope="col" class="hidden py-2 pl-4 text-right font-medium lg:table-cell">{otherCurrency}</th>
+            {hasCurrency && <th scope="col" class="hidden py-2 pl-4 text-right font-medium lg:table-cell">{otherCurrency}</th>}
           </tr>
         </thead>
         <tbody class="divide-y divide-line">
@@ -307,7 +323,7 @@ function Holdings({ rows, accountValue, otherCurrency }: { rows: HoldingRow[]; a
               <td class={`${cell} hidden lg:table-cell`}>{amount(parts.market)}</td>
               <td class={`${cell} hidden lg:table-cell`}>{amount(parts.sector)}</td>
               <td class={`${cell} hidden sm:table-cell`}>{amount(parts.own)}</td>
-              <td class={`${cell} hidden lg:table-cell`}>{amount(parts.currency)}</td>
+              {hasCurrency && <td class={`${cell} hidden lg:table-cell`}>{amount(parts.currency)}</td>}
             </tr>
           ))}
           <tr>

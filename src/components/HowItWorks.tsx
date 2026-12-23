@@ -9,7 +9,7 @@ export function HowItWorks({ showsLuck = false }: { showsLuck?: boolean }) {
           <strong class="font-medium text-ink-soft">The company itself</strong> is what’s left.
         </p>
         <p>
-          “Usually” is measured over the year of trading before each day. It shows what the stock moved with, not proof of why.{" "}
+          “Usually” is measured over the year of trading before each day. It shows what the stock moved with, not proof of why, and leaves dividends out. Tested on 76 companies, it accounts for 43% of the typical one’s daily movement; subtracting the index accounts for 11%.{" "}
           <a href="https://github.com/Tofaluu/track-market/blob/main/docs/attribution.md" target="_blank" rel="noreferrer" class="text-ink-soft underline decoration-ink-faint underline-offset-[3px] hover:text-ink">
             The method and how well it holds up
           </a>

@@ -10,7 +10,7 @@ TrackMarket splits a stock's move into three parts that add up to the whole:
 
 ## Does it hold up?
 
-`npx vite-node scripts/check-attribution.ts` runs it on every company in the built-in directory, using about 18 months of daily prices. On December 23, 2026 (73 companies, 27,747 days):
+`npx vite-node scripts/check-attribution.ts` runs it on every company in the built-in directory, using about 18 months of daily prices. On December 23, 2026 (76 companies, 28,890 days):
 
 | Method | Daily movement explained (middle company) |
 | --- | --- |
@@ -18,9 +18,9 @@ TrackMarket splits a stock's move into three parts that add up to the whole:
 | Market part | 12.9% |
 | Market and sector parts | 43.2% |
 
-Adding the sector helped 70 of the 73. It works best where a sector really moves together (ExxonMobil 83%, though see below) and barely at all for companies that go their own way (Spotify 8%, GameStop 1%).
+Adding the sector helped 73 of the 76. It works best where a sector really moves together (ExxonMobil 83%, though see below) and barely at all for companies that go their own way (Spotify 8%, GameStop 1%).
 
-A company's own part counts as "bigger than usual" past 2 standard deviations and "far bigger" past 3. That was 5.4% and 1.6% of days.
+A company's own part counts as "bigger than usual" past 2 standard deviations and "far bigger" past 3. That was 5.4% and 1.5% of days.
 
 ## Is the sector fund cheating?
 
@@ -41,16 +41,16 @@ The true figure is probably in between: an average of a few companies is a rough
 
 It answers "how often would random days add up to this much?" It does not say how likely you are to be skilled.
 
-If it's right, blind picks should come out rarer than 5% about 5% of the time. The script picks portfolios at random from the 73 companies, 2,000 times for each row:
+If it's right, blind picks should come out rarer than 5% about 5% of the time. The script picks portfolios at random from the 76 companies, 2,000 times for each row:
 
 | Picked blindly | Stretch | Called under 5% | Under 20% | Under 50% |
 | --- | --- | --- | --- | --- |
-| 1 company | 126 days | 5.4% | 19.9% | 52.1% |
-| 6 companies | 63 days | 5.7% | 22.9% | 55.6% |
-| 6 companies | 126 days | 4.5% | 21.3% | 49.9% |
-| 6 companies | 250 days | 4.4% | 20.8% | 49.4% |
-| 6 in one sector | 63 days | 9.3% | 26.5% | 57.3% |
-| 6 in one sector | 126 days | 8.5% | 26.6% | 52.8% |
+| 1 company | 126 days | 5.8% | 20.2% | 50.4% |
+| 6 companies | 63 days | 4.8% | 21.1% | 52.8% |
+| 6 companies | 126 days | 5.1% | 20.9% | 50.9% |
+| 6 companies | 250 days | 3.9% | 21.2% | 51.3% |
+| 6 in one sector | 63 days | 8.5% | 26.3% | 58.0% |
+| 6 in one sector | 126 days | 7.2% | 27.2% | 53.5% |
 
 It holds for ordinary portfolios. For one crowded into a single sector it's too quick to call a result unusual. All the picks share the same 18 months, so these are not 2,000 independent tests.
 

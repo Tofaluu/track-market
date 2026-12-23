@@ -46,7 +46,11 @@ export function WhyItMoved({ days, company, benchmarks, when, newsLink, onCopyLi
           ]}
         />
       </div>
-      <p class="mt-3 text-xs text-ink-subtle">{describeFollowing(split, company, benchmarks)}</p>
+      <p class="mt-3 text-xs text-ink-subtle">{describeFollowing(split, company, benchmarks)} Compared with {[benchmarks.market.symbol, benchmarks.sector?.symbol].filter(Boolean).join(" and ")}.
+        {days.length > 20 && Math.max(Math.abs(split.market), Math.abs(split.sector), Math.abs(split.own)) > 1.3 * Math.abs(split.total) && (
+          <> Each day counts by the price going into it, so over a long stretch one part can be bigger than the whole move.</>
+        )}
+      </p>
       {children}
       <HowItWorks />
     </section>

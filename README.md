@@ -25,7 +25,7 @@
 
 ## Does the split hold up?
 
-Each day is judged only by the 250 trading days before it. Over 73 companies and 27,747 days:
+Each day is judged only by the 250 trading days before it. Over 76 companies and 28,890 days:
 
 | Method | Daily movement explained (middle company) |
 |---|---|

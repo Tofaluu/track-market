@@ -5,7 +5,6 @@ import { formatPart } from "../explainMove";
 import { companyName, formatPrice } from "../format";
 import { dayOfTrade, inOrder, type Trade } from "../ledger";
 import type { HoldingMoves, PortfolioMoves } from "../portfolio";
-import { lookup } from "../portfolioMove";
 import { store } from "../state";
 import { dayLabel } from "./PortfolioChart";
 import { btn, size } from "./ui";
@@ -15,12 +14,12 @@ const FIRST_SHOWN = 6;
 const SPLIT_DAYS = 252;
 export const shareCount = (shares: number) => shares.toLocaleString("en-US", { maximumFractionDigits: 4 });
 
-/** How the stock moved after the day of a trade, and how much of that was the company itself. */
+/** How the price changed since a trade, and how much of that was the company itself. */
 function since(trade: Trade, holding: HoldingMoves): { total: number; own: number | null } | null {
-  const { closes, days, isBroadFund } = holding;
+  const { closes, days, isBroadFund, latestPrice } = holding;
   const day = dayOfTrade(trade);
   if (closes[closes.length - 1].date <= day) return null;
-  const total = closes[closes.length - 1].close / lookup(closes)(day) - 1;
+  const total = latestPrice / trade.price - 1;
   const after = days.filter((move) => move.date > day);
   const isCovered = !isBroadFund && after.length > 0 && after.length <= SPLIT_DAYS && after[0].from <= day && Number.isFinite(after[0].usual);
   return { total, own: isCovered ? addUp(after).own : null };
@@ -30,12 +29,23 @@ export function TradeHistory({ holdings }: { holdings: PortfolioMoves["holdings"
   const [showsAll, setShowsAll] = useState(false);
   const trades = inOrder(store.trades.value).reverse();
   const bySymbol = new Map(holdings.map((holding) => [holding.stock.symbol, holding]));
+  const sales = trades.filter((trade) => trade.trade_type === "SELL" && bySymbol.has(trade.symbol));
+  // What the shares that were sold would have gained since, had they been kept
+  const missed = sales.reduce((sum, trade) => sum + trade.quantity * (bySymbol.get(trade.symbol)!.latestPrice - trade.price), 0);
   const tint = (part: number) => (part >= 0 ? "text-up" : "text-down");
   return (
     <section aria-labelledby="trades-heading" class="mt-8 text-sm">
       <h3 id="trades-heading" class="font-semibold text-ink">
         Trades, and what happened next
       </h3>
+      {Math.abs(missed) >= 1 && (
+        <p class="mt-1 max-w-prose leading-relaxed text-ink-muted">
+          <strong class="font-semibold text-ink">
+            Selling {missed > 0 ? "cost you" : "saved you"} {formatPrice(Math.abs(missed))} so far.
+          </strong>{" "}
+          That’s what the shares you sold would have {missed > 0 ? "gained" : "lost"} since, not counting what you did with the money.
+        </p>
+      )}
       <ul class="mt-2 divide-y divide-line border-y border-line">
         {trades.slice(0, showsAll ? undefined : FIRST_SHOWN).map((trade) => {
           const holding = bySymbol.get(trade.symbol);
@@ -59,7 +69,7 @@ export function TradeHistory({ holdings }: { holdings: PortfolioMoves["holdings"
                   {next.own !== null && <span class="block">{formatPart(next.own)} on its own</span>}
                 </p>
               )}
-              {!store.user.value && (
+              {!store.inAccount.value && (
                 <button type="button" onClick={() => store.removeTrade(trade.id)} aria-label={`Remove this ${trade.symbol} trade`} title="Remove" class={`${btn.ghost} h-7 w-7 shrink-0`}>
                   <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" aria-hidden="true">
                     <path d="M18 6 6 18M6 6l12 12" />

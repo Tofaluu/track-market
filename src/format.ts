@@ -2,7 +2,8 @@
 export function formatPrice(value: number): string {
   return `$${value.toLocaleString("en-US", {
     minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
+    // Below a dollar a cent is a big part of the price
+    maximumFractionDigits: Math.abs(value) < 1 ? 4 : 2,
   })}`;
 }
 
@@ -54,7 +55,8 @@ export function changeArrow(value: number): string {
 export function companyName(name: string): string {
   return name
     .replace(/\s*\(.*?\)/g, "")
-    .replace(/,? (Inc|Corporation|Corp|Holdings?|Company|Ltd|N\.V|PLC)\.?$/i, "")
+    .replace(/ (Index )?(Fund )?(ETF )?Shares$/i, "")
+    .replace(/,? (Inc|Incorporated|Corporation|Corp|Holdings?|Company|Ltd|N\.V|PLC)\.?$/i, "")
     .trim();
 }
 

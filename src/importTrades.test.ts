@@ -28,6 +28,23 @@ describe("readTrades", () => {
     expect(first("Transaction Date,Settlement Date,Action,Symbol,Description,Quantity,Price,Gross Amount,Net Amount,Currency,Activity Type\n2025-06-12 12:00:00 AM,2025-06-13 12:00:00 AM,Buy,NVDA,NVIDIA,10.00000,144.10,-1441,-1441,USD,Trades")).toMatchObject({ ...nvda, currency: "USD" });
   });
 
+  it("reads a sale of class B shares as a sale", () => {
+    expect(first("Run Date,Action,Symbol,Quantity,Price ($)\n06/12/2025,YOU SOLD HUBBELL INC CLASS B (HUBB) (Cash),HUBB,-4,390")).toMatchObject({ trade_type: "SELL", quantity: 4 });
+  });
+
+  it("skips past a table of holdings to the trades", () => {
+    const vanguard = "Account Number,Investment Name,Symbol,Shares,Share Price,Total Value\n1,VTI,VTI,10,300,3000\n\nAccount Number,Trade Date,Settlement Date,Transaction Type,Transaction Description,Investment Name,Symbol,Shares,Share Price,Principal Amount\n1,2025-06-12,2025-06-13,Buy,Buy,VTI,VTI,10,290,-2900";
+    expect(readTrades(vanguard).rows).toEqual([{ date: "2025-06-12", symbol: "VTI", trade_type: "BUY", quantity: 10, price: 290, currency: undefined }]);
+    const statement = 'Open Positions,Header,DataDiscriminator,Asset Category,Currency,Symbol,Quantity\nOpen Positions,Data,Summary,Stocks,USD,NVDA,10\nTrades,Header,DataDiscriminator,Asset Category,Currency,Symbol,Date/Time,Quantity,T. Price\nTrades,Data,Order,Stocks,USD,NVDA,"2025-06-12, 10:01:02",-10,144.1\nDividends,Header,Currency,Date,Description,Amount\nDividends,Data,USD,2025-07-01,NVDA,1';
+    expect(readTrades(statement).rows).toMatchObject([{ symbol: "NVDA", trade_type: "SELL" }]);
+  });
+
+  it("takes column names in any style", () => {
+    expect(first("transaction_date,activity_type,activity_sub_type,symbol,quantity,unit_price,currency\n2025-06-12,Trade,BUY,NVDA,10,144.1,USD")).toMatchObject({ trade_type: "BUY", price: 144.1 });
+    expect(first("TransactionDate,TransactionType,SecurityType,Symbol,Quantity,Amount,Price,Commission\n06/12/25,Sold,EQ,NVDA,-10,1441,144.1,0")).toMatchObject({ date: "2025-06-12", trade_type: "SELL", quantity: 10 });
+    expect(first("Date,Activity,Symbol,Symbol Description,Quantity,Price,Settlement Date,Account,Value,Currency\n\"June 12, 2025\",Buy,.VFV,VANGUARD S&P 500,10,150,\"June 13, 2025\",1,-1500,CAD")).toMatchObject({ date: "2025-06-12", symbol: "VFV", currency: "CAD" });
+  });
+
   it("leaves out orders that never went through, and options", () => {
     const { rows, ignored } = readTrades("Symbol,Side,Status,Filled,Total Qty,Price,Avg Price,Filled Time\nNVDA,Buy,Filled,10,12,145,144.1,06/12/2025 10:00:00 EDT\nNVDA,Buy,Cancelled,0,5,140,,\nAAPL,Sell,Cancelled,5,5,200,200,06/12/2025 10:00:00 EDT");
     expect(rows).toHaveLength(1);
@@ -90,7 +107,7 @@ describe("buildTrades", () => {
     expect(of("SPLT").map((trade) => trade.usd)).toEqual([48, 25]);
     expect(of("PEP")[0].warning).toContain("closed at 12.00 USD");
     expect(trades).toHaveLength(4);
-    expect(skipped).toEqual(["NOPE (not a US or Canadian stock)", "KO (sold more than the file shows being bought)"]);
+    expect(skipped).toEqual(["NOPE (not a US or Canadian stock or ETF)", "KO (sold more than the file shows being bought)"]);
   });
 
   it("tells AT&T from Telus by the price paid, and puts weekend dates on the last trading day", async () => {

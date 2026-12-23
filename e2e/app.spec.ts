@@ -164,6 +164,15 @@ test("a broker's file becomes a portfolio, and the sample can be brought back", 
   await expect(page.getByText("Bought 10 NVIDIA at $100.00")).toBeVisible();
 });
 
+test("a portfolio of index funds alone works", async ({ page }) => {
+  await openApp(page);
+  await page.getByRole("button", { name: "Import my trades" }).click();
+  await page.getByLabel("Trades as CSV").fill("Date,Symbol,Action,Quantity,Currency\n2026-03-04,SPY,Buy,10,USD\n2026-03-04,VOO,Buy,10,USD");
+  await page.getByRole("button", { name: "Read trades" }).click();
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  await expect(page.getByRole("region", { name: "What it rides on" })).toContainText("100% of the daily swings in what you own come from the market.");
+});
+
 test("a purchase can be dated in the past, at that day's price", async ({ page }) => {
   await openApp(page);
   await page.getByRole("button", { name: "Start empty" }).click();

@@ -72,3 +72,12 @@ test("a trade the database refuses says why and changes nothing", async ({ page 
   await expect(page.getByRole("dialog").getByRole("alert")).toHaveText("Insufficient funds");
   expect(db.transactions).toHaveLength(1);
 });
+
+test("a signed-in visitor can still use the portfolio kept in the browser", async ({ page }) => {
+  await signIn(page);
+  await page.getByRole("button", { name: "This browser" }).click();
+  await expect(page.getByText("This is a sample portfolio")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Import my trades" })).toBeVisible();
+  await page.getByRole("button", { name: "Your account" }).click();
+  await expect(page.getByRole("row", { name: /Cash/ })).toContainText("$97,000.00");
+});

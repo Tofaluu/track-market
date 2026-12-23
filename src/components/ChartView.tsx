@@ -22,7 +22,9 @@ const TIMEFRAMES: { value: Timeframe; long: string; when: string }[] = [
 ];
 
 /** Timeframes whose points are whole days, so any stretch of them can be explained */
-const EXPLAINABLE: Timeframe[] = ["1M", "6M", "1Y"];
+const EXPLAINABLE: Timeframe[] = ["1M", "6M", "1Y", "5Y"];
+/** Over longer stretches the parts outgrow the move they explain */
+const LONGEST_SPLIT = 255;
 /** Past this many trading days there's too much news to ask about at once */
 const ASKABLE_DAYS = 65;
 const DRAG_START_PX = 6;
@@ -129,10 +131,10 @@ export function ChartView({ stock }: ChartViewProps) {
   useEffect(() => {
     if (!linked) return;
     const age = (Date.now() - Date.parse(linked.from)) / 86_400_000;
-    const needed: Timeframe = age < 28 ? "1M" : age < 178 ? "6M" : "1Y";
-    if (age > 362) {
+    const needed: Timeframe = age < 28 ? "1M" : age < 178 ? "6M" : age < 362 ? "1Y" : "5Y";
+    if (age > 5 * 365) {
       store.linkedRange.value = null;
-      store.showToast("That link is from more than a year ago, which is as far back as moves are split.");
+      store.showToast("That link is from more than five years ago, which is as far back as the charts go.");
     } else if (timeframe !== needed) {
       store.timeframe.value = needed;
     } else if (points.length > 0) {
@@ -143,7 +145,7 @@ export function ChartView({ stock }: ChartViewProps) {
   }, [linked, timeframe, loadedFor, stock.symbol]);
 
   // How the stretch on screen, or the part of it that's selected, splits into market, sector and company
-  const split = useMoveSplit(stock);
+  const split = useMoveSplit(stock, timeframe === "5Y" ? "10y" : "2y");
   const canExplain = EXPLAINABLE.includes(timeframe);
   const daysBetween = (first: number, last: number): DaySplit[] => {
     if (split.status !== "ready" || points.length === 0) return [];
@@ -158,7 +160,8 @@ export function ChartView({ stock }: ChartViewProps) {
   const explainedDays = useMemo(() => {
     if (!selection || timeframe === "1D" || points.length === 0) return shownDays;
     if (timeframe === "5D") return split.status === "ready" ? split.days.filter((day) => day.date === dayOf(points[selection.to])) : [];
-    return selection.from === selection.to ? daysBetween(selection.from, selection.to) : daysBetween(selection.from + 1, selection.to);
+    const days = selection.from === selection.to ? daysBetween(selection.from, selection.to) : daysBetween(selection.from + 1, selection.to);
+    return days.length <= LONGEST_SPLIT ? days : [];
   }, [selection, shownDays]);
 
   // Where the price would be if only the market and its sector had moved it
@@ -350,7 +353,9 @@ export function ChartView({ stock }: ChartViewProps) {
   const selected = selection && selectedPoint ? { x: scaleX(selection.to), y: scaleY(selectedPoint.price) } : null;
   const prevCloseY = timeframe === "1D" && chartData?.startingClose ? scaleY(chartData.startingClose) : null;
 
-  const lineClass = isPositive ? "stroke-up" : "stroke-down";
+  // Picking a stretch changes the numbers above, not the line's own direction
+  const isUp = (points[points.length - 1]?.price ?? 0) >= baselinePrice;
+  const lineClass = isUp ? "stroke-up" : "stroke-down";
   const gradientId = `chart-fill-${stock.symbol}`;
   const currency = stock.currency || "USD";
   const { long: timeframeLong, when: timeframeWhen } = TIMEFRAMES.find((t) => t.value === timeframe)!;
@@ -474,7 +479,7 @@ export function ChartView({ stock }: ChartViewProps) {
       {split.status === "too-new" && canExplain && (
         <p class="shrink-0 pb-4 text-sm text-ink-muted">{companyName(stock.name)} hasn’t traded for a year yet, so its moves can’t be split.</p>
       )}
-      {timeframe === "5Y" && <p class="shrink-0 pb-4 text-sm text-ink-muted">Moves are split for the past year. Pick 1Y or shorter to see why it moved.</p>}
+      {timeframe === "5Y" && explainedDays.length === 0 && <p class="shrink-0 pb-4 text-sm text-ink-muted">Drag across up to a year of the chart to see why it moved.</p>}
       {!selection && timeframe === "1D" && (
         <div class="shrink-0 pb-4 empty:hidden">
           <Headlines yahooSymbol={formatYahooSymbol(stock.symbol, stock.sector, stock.currency)} company={companyName(stock.name)} />
@@ -525,8 +530,8 @@ export function ChartView({ stock }: ChartViewProps) {
           <svg width="100%" height="100%" viewBox={`0 0 ${dimensions.width} ${dimensions.height}`} aria-hidden="true">
             <defs>
               <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" style={{ stopColor: `var(--color-${isPositive ? "up" : "down"})`, stopOpacity: 0.16 }} />
-                <stop offset="100%" style={{ stopColor: `var(--color-${isPositive ? "up" : "down"})`, stopOpacity: 0 }} />
+                <stop offset="0%" style={{ stopColor: `var(--color-${isUp ? "up" : "down"})`, stopOpacity: 0.16 }} />
+                <stop offset="100%" style={{ stopColor: `var(--color-${isUp ? "up" : "down"})`, stopOpacity: 0 }} />
               </linearGradient>
             </defs>
 

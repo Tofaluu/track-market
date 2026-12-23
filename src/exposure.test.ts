@@ -25,3 +25,8 @@ it("counts a broad fund as the market, and needs enough shared days", () => {
   expect(exposureOf([fund])!.sources).toEqual([{ name: "The market", kind: "market", share: expect.closeTo(1, 10) }]);
   expect(exposureOf([{ ...fund, marketMoves: new Map([...fund.marketMoves].slice(0, 50)) }])).toBeNull();
 });
+
+it("a portfolio of nothing but index funds rides on the market alone", () => {
+  const fund = (size: number) => ({ worth: 50, company: "Fund", days: [], marketMoves: new Map(dates.map((date, i) => [date, market[i] * size])) });
+  expect(exposureOf([fund(1), fund(1.1)])!.sources).toHaveLength(1);
+});

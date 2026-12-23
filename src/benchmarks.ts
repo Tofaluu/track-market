@@ -24,49 +24,82 @@ const MATERIALS: Benchmark = { symbol: "XLB", name: "Materials stocks" };
 const PROPERTY: Benchmark = { symbol: "XLRE", name: "Property stocks" };
 const UTILITIES: Benchmark = { symbol: "XLU", name: "Utility stocks" };
 
-// First match wins, so the narrower words come first. The text is the directory's wording or Yahoo's.
-const US_SECTORS: [RegExp, Benchmark][] = [
-  [/bitcoin|crypto/i, BITCOIN],
-  [/semiconductor|chip|silicon|foundry|lithography/i, CHIPS],
-  [/streaming|media|internet|search|entertainment|gaming & metaverse|telecom|communication/i, MEDIA],
-  [/pharma|health|medic|biotech|oncology/i, HEALTH],
-  [/bank|financ|payment|brokerage|asset management|lending|insurance|fintech/i, FINANCE],
-  [/consumer defensive/i, STAPLES],
-  [/real estate|\breit\b/i, PROPERTY],
-  [/gold|mining|materials|chemicals|steel/i, MATERIALS],
-  [/consumer cyclical|vehicle|automotive|trucks|retail|apparel|restaurant|fast food|e-commerce|travel|hospitality|leisure|luxury/i, CONSUMER],
-  [/beverage|staples|snack|grocery|household|tobacco/i, STAPLES],
-  [/utilities/i, UTILITIES],
-  [/oil|gas|\benergy\b/i, ENERGY],
-  [/aerospace|defense|industrial|machinery|rail|freight|jet engines|airline|transport/i, INDUSTRY],
-  [/software|cloud|cyber|data|enterprise|workflow|\bAI\b/i, SOFTWARE],
-  [/electronics|network|hardware|tech/i, TECH],
-];
+// The sectors Yahoo sorts every company into
+const US_SECTORS: Record<string, Benchmark> = {
+  Technology: TECH,
+  "Financial Services": FINANCE,
+  Healthcare: HEALTH,
+  "Consumer Cyclical": CONSUMER,
+  "Consumer Defensive": STAPLES,
+  "Communication Services": MEDIA,
+  Industrials: INDUSTRY,
+  Energy: ENERGY,
+  Utilities: UTILITIES,
+  "Basic Materials": MATERIALS,
+  "Real Estate": PROPERTY,
+};
+const CANADIAN_TECH: Benchmark = { symbol: "XIT.TO", name: "Canadian tech stocks" };
+const CANADIAN_FINANCE: Benchmark = { symbol: "XFN.TO", name: "Canadian financial stocks" };
+const CANADIAN_ENERGY: Benchmark = { symbol: "XEG.TO", name: "Canadian energy stocks" };
+const CANADIAN_INDUSTRY: Benchmark = { symbol: "ZIN.TO", name: "Canadian industrial stocks" };
+const CANADIAN_STAPLES: Benchmark = { symbol: "XST.TO", name: "Canadian everyday-goods stocks" };
+const CANADIAN_SECTORS: Record<string, Benchmark> = {
+  Technology: CANADIAN_TECH,
+  "Financial Services": CANADIAN_FINANCE,
+  Energy: CANADIAN_ENERGY,
+  Industrials: CANADIAN_INDUSTRY,
+  "Consumer Defensive": CANADIAN_STAPLES,
+  "Real Estate": { symbol: "XRE.TO", name: "Canadian property stocks" },
+  Utilities: { symbol: "XUT.TO", name: "Canadian utility stocks" },
+  "Basic Materials": { symbol: "XMA.TO", name: "Canadian materials stocks" },
+};
 
-const CANADIAN_SECTORS: [RegExp, Benchmark][] = [
-  [/bank|financ|wealth|insurance|asset management/i, { symbol: "XFN.TO", name: "Canadian financial stocks" }],
-  [/software|technology|e-commerce infrastructure/i, { symbol: "XIT.TO", name: "Canadian tech stocks" }],
-  [/oil|gas|energy|pipeline/i, { symbol: "XEG.TO", name: "Canadian energy stocks" }],
-  [/real estate|\breit\b/i, { symbol: "XRE.TO", name: "Canadian property stocks" }],
-  [/utilities/i, { symbol: "XUT.TO", name: "Canadian utility stocks" }],
-  [/gold|mining/i, { symbol: "XGD.TO", name: "Gold miners" }],
-];
+/** Industries that move together more than the sector they're filed under. */
+const industryFund = (industry: string, isCanadian: boolean): Benchmark | undefined =>
+  /^Semiconductor/.test(industry) ? CHIPS : /^Software/.test(industry) && !isCanadian ? SOFTWARE : industry === "Gold" && isCanadian ? { symbol: "XGD.TO", name: "Gold miners" } : undefined;
 
-// Where the directory's wording would point at the wrong fund
-const EXCEPTIONS: Record<string, Benchmark> = { WMT: STAPLES, COST: STAPLES, UBER: INDUSTRY, AMZN: CONSUMER, META: MEDIA };
+// The built-in directory describes companies in its own words, so each one's fund is picked by hand
+const BY_HAND = new Map<string, Benchmark>(
+  (
+    [
+      [CHIPS, "NVDA TSM AVGO AMD QCOM ASML INTC"],
+      [SOFTWARE, "MSFT PLTR CRM ORCL IBM ADBE NOW SNOW PANW CRWD"],
+      [TECH, "AAPL CSCO"],
+      [MEDIA, "GOOGL META NFLX SPOT DIS RBLX"],
+      [CONSUMER, "AMZN TSLA ABNB HD NKE SBUX MCD LULU GME RIVN BABA"],
+      [STAPLES, "WMT COST KO PEP PG"],
+      [FINANCE, "JPM BAC V MA GS MS BLK PYPL HOOD BAM SOFI"],
+      [BITCOIN, "MSTR COIN"],
+      [HEALTH, "LLY JNJ UNH ABBV PFE"],
+      [ENERGY, "XOM CVX"],
+      [INDUSTRY, "UBER BA CAT GE LMT"],
+      [CANADIAN_TECH, "SHOP CSU"],
+      [CANADIAN_FINANCE, "RY TD BNS BMO"],
+      [CANADIAN_ENERGY, "ENB"],
+      [CANADIAN_INDUSTRY, "CNR CP"],
+      [CANADIAN_STAPLES, "ATD"],
+    ] as const
+  ).flatMap(([fund, symbols]) => symbols.split(" ").map((symbol) => [symbol, fund] as const)),
+);
 
-/** Funds that hold most of a market, so all of their movement is the market's. */
-export const isBroadFund = (stock: Pick<Stock, "name" | "sector">) =>
-  isFund(stock) && /all-equity|all-in-one|broad|S&P|total|core|nasdaq 100|dow|small-cap|world|global market|balanced|growth etf/i.test(`${stock.name} ${stock.sector}`);
+export const isFund = (stock: Pick<Stock, "name" | "sector">) => stock.sector === "ETF" || /\b(ETF|Index)\b/.test(stock.sector);
 
-export const isFund = (stock: Pick<Stock, "name" | "sector">) => /\b(ETF|index|fund|SPDR)\b/i.test(`${stock.name} ${stock.sector}`);
+// Funds holding most of a stock market, so all of their movement is the market's. Any other fund keeps a part of its own.
+const BROAD_FUNDS = new Set(
+  (
+    "SPY VOO IVV SPLG SPYM VTI ITOT SCHB SCHX VV RSP QQQ QQQM DIA IWM IJR IJH MDY VO VB VXF VUG VTV IWF IWB IWV DFAC DFUS " +
+    "VT ACWI VXUS IXUS VEA VWO IEFA IEMG EFA EEM VGK " +
+    "XEQT VEQT ZEQT TEQT HEQT XIC XIU VCN ZCN HXT VFV ZSP XUS XSP VSP VUN XUU HXS XAW VXC VIU VEE XEF XEC ZEA ZEM"
+  ).split(" "),
+);
+export const isBroadFund = (stock: Pick<Stock, "symbol" | "name" | "sector">) => isFund(stock) && BROAD_FUNDS.has(stock.symbol.replace(/\.(TO|US)$/, ""));
 
 /** Nothing for funds: they hold many companies, so there is no single company's part to find. */
 export function benchmarksFor(stock: Pick<Stock, "symbol" | "name" | "sector" | "currency">): Benchmarks | null {
   if (isFund(stock)) return null;
-  const isCanadian = formatYahooSymbol(stock.symbol, stock.sector, stock.currency).endsWith(".TO");
-  const sector = isCanadian
-    ? CANADIAN_SECTORS.find(([words]) => words.test(stock.sector))?.[1]
-    : (EXCEPTIONS[stock.symbol] ?? US_SECTORS.find(([words]) => words.test(stock.sector))?.[1]);
-  return { market: isCanadian ? CANADIAN_MARKET : US_MARKET, sector };
+  const isCanadian = /\.(TO|V|NE|CN)$/.test(formatYahooSymbol(stock.symbol, stock.sector, stock.currency));
+  // Yahoo's wording is "Industry · Sector"
+  const [industry, sector] = stock.sector.split(" · ");
+  const fund = sector ? (industryFund(industry, isCanadian) ?? (isCanadian ? CANADIAN_SECTORS : US_SECTORS)[sector]) : BY_HAND.get(stock.symbol);
+  return { market: isCanadian ? CANADIAN_MARKET : US_MARKET, sector: fund };
 }

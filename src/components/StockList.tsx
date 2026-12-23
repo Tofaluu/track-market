@@ -6,6 +6,7 @@ import { portfolioMoves } from "../portfolio";
 import { searchListings, type Listing } from "../services/yahooFinance";
 import { store } from "../state";
 import type { Stock } from "../stocks";
+import { shareCount } from "./TradeHistory";
 import { accountValue } from "./PortfolioView";
 import { input, label } from "./ui";
 import { usePriceTick, useRevealed } from "./usePriceTick";
@@ -36,7 +37,7 @@ const WatchlistRow = memo(function WatchlistRow({ stock, selected, shares }: { s
         <span class="flex w-full items-baseline justify-between gap-3">
           <span class="flex items-baseline gap-1.5">
             <span class="text-sm font-semibold text-ink">{stock.symbol}</span>
-            <span class="text-2xs text-ink-subtle">{shares ? `${shares} shares` : stock.currency}</span>
+            <span class="text-2xs text-ink-subtle">{[!shares || stock.currency !== store.currency.value ? stock.currency : "", shares && `${shareCount(shares)} shares`].filter(Boolean).join(" · ")}</span>
           </span>
           {pending ? (
             <span class="h-3.5 w-14 animate-pulse rounded bg-raised-hover" aria-label="Loading price" />

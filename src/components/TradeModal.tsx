@@ -135,7 +135,7 @@ function TradeDialog({ stock, onClose }: { stock: Stock; onClose: () => void }) 
             : `You own ${ownedShares} ${ownedShares === 1 ? "share" : "shares"}.`}
         </p>
 
-        {!store.user.value && (
+        {!store.inAccount.value && (
           <div class="flex items-center justify-between gap-3">
             <label for="trade-date" class="text-sm font-medium text-ink-soft">
               Date

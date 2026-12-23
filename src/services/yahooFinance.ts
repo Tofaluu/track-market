@@ -1,4 +1,5 @@
 // Quotes, price history, company search and headlines from Yahoo Finance.
+import { roundPrice } from "../ledger";
 import type { DailyClose } from "../attribution";
 import { getStockExpectedCurrency, type Currency } from "../stocks";
 
@@ -43,7 +44,7 @@ const fetchChart = (yahooSymbol: string, query: string, timeoutMs: number) =>
   });
 
 const cents = (value: number) => Number(value.toFixed(2));
-const centsOr = (value: unknown) => (typeof value === "number" ? cents(value) : undefined);
+const centsOr = (value: unknown) => (typeof value === "number" ? roundPrice(value) : undefined);
 
 export type Quote = {
   price: number;
@@ -63,8 +64,8 @@ export async function fetchQuote(symbol: string, sector?: string, currency?: str
   const previousClose = meta.chartPreviousClose ?? price;
   const change = price - previousClose;
   return {
-    price: cents(price),
-    change: cents(change),
+    price: roundPrice(price),
+    change: roundPrice(change),
     percentChange: cents(meta.regularMarketChangePercent ?? (previousClose > 0 ? (change / previousClose) * 100 : 0)),
     dayHigh: centsOr(meta.regularMarketDayHigh),
     dayLow: centsOr(meta.regularMarketDayLow),
@@ -128,7 +129,7 @@ const CHART_QUERIES: Record<Timeframe, string> = {
   "1M": "range=1mo&interval=1d",
   "6M": "range=6mo&interval=1d",
   "1Y": "range=1y&interval=1d",
-  "5Y": "range=5y&interval=1wk",
+  "5Y": "range=5y&interval=1d",
 };
 
 export async function fetchPriceChart(symbol: string, timeframe: Timeframe, sector?: string, currency?: string): Promise<PriceChart | null> {
@@ -141,7 +142,7 @@ export async function fetchPriceChart(symbol: string, timeframe: Timeframe, sect
     const date = new Date(timestamp * 1000);
     return {
       timestamp,
-      price: cents(price),
+      price: roundPrice(price),
       timeStr: date.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/New_York" }),
       dateStr: date.toLocaleDateString("en-US", {
         month: "short",

@@ -9,7 +9,7 @@ type Explained = Split & { usual: number };
 export const formatPart = (part: number) => `${part >= 0 ? "+" : "−"}${Math.abs(part * 100).toFixed(1)}%`;
 
 /** Names are written to start a row; mid-sentence only proper nouns keep their capital. */
-export const midSentence = (name: string) => (/^(Canadian|Bitcoin)/.test(name) ? name : name[0].toLowerCase() + name.slice(1));
+export const midSentence = (name: string) => (/^The |^(?!Canadian).* (stocks|miners)$/.test(name) ? name[0].toLowerCase() + name.slice(1) : name);
 
 /** The part that did most to push a move its way, or null when two did about as much. */
 function mainCause<T extends { size: number }>(parts: T[], direction: number): T | null {

@@ -49,6 +49,8 @@ function movesByDate(closes: DailyClose[]) {
 for (let i = 0; i < GLOBAL_TICKER_DIRECTORY.length; i += 6) {
   await Promise.all(GLOBAL_TICKER_DIRECTORY.slice(i, i + 6).map(check));
 }
+// Downloads finish in any order, which would change the "repeatable" picks below
+results.sort((a, b) => a.symbol.localeCompare(b.symbol));
 
 const middle = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
 const percent = (value: number) => `${(value * 100).toFixed(1)}%`;

@@ -7,7 +7,7 @@ export type Trade = {
   symbol: string;
   trade_type: "BUY" | "SELL";
   quantity: number;
-  /** Per share, in CAD, rounded to the cent */
+  /** Per share, in CAD, rounded by `roundPrice` */
   price: number;
   /** The same in USD. Accounts in the database don't keep it. */
   usd?: number;
@@ -16,6 +16,9 @@ export type Trade = {
 export type Position = { symbol: string; quantity: number; average_cost: number };
 
 export const roundCents = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
+
+/** A share's price to the cent, or finer below a dollar, where a cent is a big part of it. */
+export const roundPrice = (value: number) => (Math.abs(value) < 1 ? Math.round(value * 10_000) / 10_000 : roundCents(value));
 
 const etDate = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" });
 export const dayOfTrade = (trade: Trade) => etDate.format(new Date(trade.created_at));
