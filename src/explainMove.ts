@@ -24,7 +24,7 @@ export function mainCause<T extends { size: number }>(parts: T[], direction: num
 }
 
 /** `when` finishes "Down 3.2%", as in "today" or "over the past month". */
-export function explainMove(split: Explained, company: string, benchmarks: Benchmarks, when: string): Said & { detail: string } {
+export function explainMove(split: Explained, company: string, benchmarks: Benchmarks, when: string, sizes: Pick<Split, "market" | "sector" | "own"> = split): Said & { detail: string } {
   const percent = Math.abs(split.total * 100).toFixed(1);
   const headline = percent === "0.0" ? `Flat ${when}` : `${split.total > 0 ? "Up" : "Down"} ${percent}% ${when}`;
 
@@ -32,9 +32,9 @@ export function explainMove(split: Explained, company: string, benchmarks: Bench
   const sectorName = benchmarks.sector && midSentence(benchmarks.sector.name);
   const main = mainCause(
     [
-      { size: split.market, cause: "market" as const, text: `mostly ${midSentence(benchmarks.market.name)}` },
-      { size: split.sector, cause: "sector" as const, text: `mostly ${sectorName} doing ${direction > 0 ? "better" : "worse"} than the market` },
-      { size: split.own, cause: "company" as const, text: `mostly ${company} itself` },
+      { size: sizes.market, cause: "market" as const, text: `mostly ${midSentence(benchmarks.market.name)}` },
+      { size: sizes.sector, cause: "sector" as const, text: `mostly ${sectorName} doing ${direction > 0 ? "better" : "worse"} than the market` },
+      { size: sizes.own, cause: "company" as const, text: `mostly ${company} itself` },
     ],
     direction,
   );
@@ -47,7 +47,7 @@ export function explainMove(split: Explained, company: string, benchmarks: Bench
       ? `${ownPart} is far bigger than usual, so look for company news.`
       : strays >= 2
         ? `${ownPart} is bigger than usual.`
-        : `${ownPart} is within its normal range.`;
+        : `${ownPart} is within its normal range, so there may be no news behind it.`;
 
   return { headline: cause ? `${headline}, ${cause}.` : `${headline}.`, cause: cause ? main?.cause : undefined, detail };
 }
@@ -60,8 +60,8 @@ export function describeFollowing(split: Stretch, company: string, benchmarks: B
   return `${itself}. ${company} usually moves ${follows > 0.9 && follows < 1.1 ? "about as much" : `about ${follows.toFixed(1)} times as much`}.`;
 }
 
-/** The same for a whole portfolio, in dollars. `money` writes an amount without its sign. */
-export function explainPortfolio(parts: MoneyParts, before: number, when: string, money: (amount: number) => string, currency = "the US dollar"): Said {
+/** The same for a whole portfolio, in dollars. `contrast` is said when nothing did most of it. `money` writes an amount without its sign. */
+export function explainPortfolio(parts: MoneyParts, before: number, when: string, money: (amount: number) => string, currency = "the US dollar", contrast?: string): Said {
   const total = totalOf(parts);
   if (Math.abs(total) < 0.5) return { headline: `Flat ${when}.` };
   const main = mainCause(
@@ -76,5 +76,6 @@ export function explainPortfolio(parts: MoneyParts, before: number, when: string
     Math.sign(total),
   );
   const percent = Math.abs((total / before) * 100).toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-  return { headline: `${total > 0 ? "Up" : "Down"} ${money(Math.abs(total))} (${percent}%) ${when}, ${main?.text ?? "with no single cause"}.`, cause: main?.cause };
+  const moved = `${total > 0 ? "Up" : "Down"} ${money(Math.abs(total))} (${percent}%) ${when}`;
+  return { headline: main ? `${moved}, ${main.text}.` : contrast ? `${moved}. ${contrast}` : `${moved}, with no single cause.`, cause: main?.cause };
 }

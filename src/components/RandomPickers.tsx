@@ -50,9 +50,9 @@ function Dots({ result }: { result: PickersResult }) {
         <text x={at} y={10} text-anchor={at < 60 ? "start" : at > width - 60 ? "end" : "middle"} class="fill-ink text-xs font-semibold tabular-nums">
           You {signed(yours)}
         </text>
-        <text x="0" y={height - 5} class="fill-ink-subtle text-2xs tabular-nums">{signed(low)}</text>
-        <text x={width} y={height - 5} text-anchor="end" class="fill-ink-subtle text-2xs tabular-nums">{signed(high)}</text>
-        {zero !== null && zero > 70 && zero < width - 70 && (
+        <text x="0" y={height - 5} class="fill-ink-subtle text-2xs tabular-nums">{signed(low)}{others[0] < low && " or less"}</text>
+        <text x={width} y={height - 5} text-anchor="end" class="fill-ink-subtle text-2xs tabular-nums">{signed(high)}{others[others.length - 1] > high && " or more"}</text>
+        {zero !== null && zero > 110 && zero < width - 110 && (
           <text x={zero} y={height - 5} text-anchor="middle" class="fill-ink-subtle text-2xs">$0</text>
         )}
       </svg>
@@ -63,14 +63,19 @@ function Dots({ result }: { result: PickersResult }) {
 /** One company against each of the others like it. */
 function Ranking({ name, yours, ranked }: { name: string; yours: number; ranked: { symbol: string; gain: number }[] }) {
   const rows = [...ranked.map((row) => ({ ...row, isYours: false })), { symbol: name, gain: yours, isYours: true }].sort((a, b) => b.gain - a.gain);
-  const widest = Math.max(...rows.map((row) => Math.abs(row.gain))) || 1;
+  const low = Math.min(0, ...rows.map((row) => row.gain));
+  const span = Math.max(0, ...rows.map((row) => row.gain)) - low || 1;
   return (
     <ol class="grid grid-cols-[auto_1fr_auto] items-center gap-x-4 gap-y-1.5 text-sm">
       {rows.map(({ symbol, gain, isYours }) => (
         <li key={symbol} class="contents">
           <span class={isYours ? "font-semibold text-ink" : "text-ink-muted"}>{symbol}</span>
-          <span class="h-3" aria-hidden="true">
-            <span class={`block h-full min-w-px rounded-[2px] ${isYours ? "bg-company" : "bg-ink-faint"}`} style={{ width: `${(Math.abs(gain) / widest) * 100}%` }} />
+          <span class="relative h-3" aria-hidden="true">
+            <span class="absolute inset-y-[-4px] w-px bg-line-strong" style={{ left: `${(-low / span) * 100}%` }} />
+            <span
+              class={`absolute inset-y-0 min-w-px rounded-[2px] ${isYours ? "bg-company" : "bg-ink-faint"}`}
+              style={{ left: `${((Math.min(0, gain) - low) / span) * 100}%`, width: `${(Math.abs(gain) / span) * 100}%` }}
+            />
           </span>
           <span class={`text-right tabular-nums ${gain >= 0 ? "text-up" : "text-down"}`}>{signed(gain)}</span>
         </li>

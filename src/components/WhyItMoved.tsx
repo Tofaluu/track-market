@@ -1,10 +1,13 @@
 // Shows how much of a move was the whole market, how much the sector, and how much the company itself.
 import type { ComponentChildren } from "preact";
-import { addUp, type DaySplit } from "../attribution";
+import { addUp, factorsOf, type DaySplit } from "../attribution";
 import type { Benchmarks } from "../benchmarks";
 import { describeFollowing, explainMove, formatPart } from "../explainMove";
 import { Breakdown, Headline } from "./Breakdown";
 import { HowItWorks } from "./HowItWorks";
+
+/** In trading days, a little over half a year */
+const LONG = 130;
 
 type WhyItMovedProps = {
   days: DaySplit[];
@@ -21,10 +24,14 @@ type WhyItMovedProps = {
 
 export function WhyItMoved({ days, company, benchmarks, when, dividends = 0, newsLink, onCopyLink, children }: WhyItMovedProps) {
   const split = addUp(days);
-  const { detail, ...said } = explainMove(split, company, benchmarks, when);
-
-  const isExaggerated = days.length > 20 && Math.max(Math.abs(split.market), Math.abs(split.sector), Math.abs(split.own)) > 1.3 * Math.abs(split.total);
-  const withoutCompany = split.market + split.sector;
+  // Added up over years, one part can come to −293%. Multiplied, each one stays a change that could happen.
+  const factors = days.length > LONG ? factorsOf(days) : null;
+  const sizes = factors ? { market: Math.log(factors.market), sector: Math.log(factors.sector), own: Math.log(factors.own) } : split;
+  const { detail, ...said } = explainMove(split, company, benchmarks, when, sizes);
+  const row = (part: "market" | "sector" | "own") => (factors ? { part: factors[part] - 1, size: sizes[part] } : { part: split[part] });
+  const times = (factor: number) => factor.toFixed(2);
+  const { sector } = benchmarks;
+  const isBeforeFund = sector?.since !== undefined && days[0].date < sector.since;
 
   return (
     <section aria-label="Why it moved" class="shrink-0 pb-4">
@@ -32,8 +39,9 @@ export function WhyItMoved({ days, company, benchmarks, when, dividends = 0, new
         <Headline said={said} />
       </p>
       <p class="text-sm leading-relaxed text-ink-muted">
-        {isExaggerated && `With only its market${benchmarks.sector ? " and sector" : ""}, it would have ${withoutCompany < 0 ? "fallen" : "risen"} ${Math.abs(withoutCompany * 100).toFixed(1)}%. `}
-        {detail} {dividends >= 0.0005 && `Dividends added ${(dividends * 100).toFixed(1)}% on top. `}
+        {factors && `With only its market${sector ? " and sector" : ""}, it would have ${factors.market * factors.sector < 1 ? "fallen" : "risen"} ${Math.abs((factors.market * factors.sector - 1) * 100).toFixed(1)}%. `}
+        {!factors && `${detail} `}
+        {dividends >= 0.0005 && `Dividends added ${(dividends * 100).toFixed(1)}% on top. `}
         {newsLink && (
           <a href={newsLink} target="_blank" rel="noreferrer" class="whitespace-nowrap text-ink underline decoration-ink-faint underline-offset-[3px] hover:decoration-ink">
             Find the news<span class="sr-only"> (opens a new tab)</span>
@@ -49,17 +57,16 @@ export function WhyItMoved({ days, company, benchmarks, when, dividends = 0, new
         <Breakdown
           format={formatPart}
           rows={[
-            { name: benchmarks.market.name, part: split.market, cause: "market" },
-            ...(benchmarks.sector ? [{ name: benchmarks.sector.name, part: split.sector, cause: "sector" as const }] : []),
-            { name: `${company} itself`, part: split.own, cause: "company" },
+            { name: benchmarks.market.name, ...row("market"), cause: "market" },
+            ...(benchmarks.sector ? [{ name: benchmarks.sector.name, ...row("sector"), cause: "sector" as const }] : []),
+            { name: `${company} itself`, ...row("own"), cause: "company" },
           ]}
         />
       </div>
       <p class="mt-3 text-xs text-ink-subtle">{describeFollowing(split, company, benchmarks)} Compared with {[benchmarks.market.symbol, benchmarks.sector?.symbol].filter(Boolean).join(" and ")}.
         {!benchmarks.sector && ` There’s no fund for its sector, so anything the whole sector did counts as ${company} itself.`}
-        {isExaggerated && (
-          <> Parts can pull against each other, so one can be bigger than the whole move.</>
-        )}
+        {isBeforeFund && (sector.before ? ` Before ${sector.symbol} existed, with ${sector.before}.` : ` ${sector.symbol} is newer than that, so what the sector did before it counts as ${company} itself.`)}
+        {factors && ` Over this long, the parts multiply: ${times(factors.market)}${sector ? ` × ${times(factors.sector)}` : ""} × ${times(factors.own)} = ${times(1 + split.total)}.`}
       </p>
       {children}
       <HowItWorks />

@@ -1,7 +1,7 @@
 // Price chart: explains the stretch on screen, or any part of it that's selected.
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { companyName, formatPercentChange, formatPrice, formatSignedChange, formatVolume } from "../format";
-import { addUp, runningParts, standoutDays, type DaySplit } from "../attribution";
+import { addUp, growthOf, standoutDays, type DaySplit } from "../attribution";
 import { fetchPriceChart, formatYahooSymbol, tradingDay, type ChartPoint, type PriceChart, type Timeframe } from "../services/yahooFinance";
 import { linkTo, store } from "../state";
 import type { Stock } from "../stocks";
@@ -164,13 +164,12 @@ export function ChartView({ stock }: ChartViewProps) {
   // Where the price would be if only the market and its sector had moved it
   const expected = useMemo(() => {
     if (!canExplain || shownDays.length === 0) return [];
-    const running = runningParts(shownDays);
+    const growth = growthOf(shownDays, "market", "sector");
     let next = 0;
     return points.map((_, i) => {
       const end = points[i + 1] && dayOf(points[i + 1]);
-      while (next < running.length && (!end || shownDays[next].date < end)) next++;
-      const sum = running[next - 1];
-      return sum ? baselinePrice * (1 + sum.market + sum.sector) : baselinePrice;
+      while (next < growth.length && (!end || shownDays[next].date < end)) next++;
+      return baselinePrice * (growth[next - 1] ?? 1);
     });
   }, [shownDays, points, baselinePrice, canExplain]);
   const standouts = useMemo(

@@ -88,6 +88,7 @@ function dateIn(cell: string, dayFirst: boolean): string | null {
 /** Selling borrowed shares, and buying them back. */
 const SHORT = /\b(sell short|sold short|short sell|short sale|buy to cover|bought to cover|cover short|sell to open|buy to close)\b/i;
 
+const CANCEL = /\b(cancel(led|ed)?|cxl|reversal|reversed)\b/i;
 const TRANSFER_IN = /\btransfer(red)?\b.*\b(in|incoming)\b|\bincoming transfer\b/i;
 
 /** Whichever word comes first decides, so a sale of "HUBBELL INC CLASS B" stays a sale. */
@@ -99,7 +100,8 @@ function sideOf(action: string): Trade["trade_type"] | null {
 }
 
 /** Picks the trades out of a broker's file. Throws a readable message when it isn't one. */
-export function readTrades(text: string): { rows: ImportRow[]; ignored: number; shorts: number; foreign: string[] } {
+/** `readsDayFirst` settles dates like 04/03/2025 when nothing else in the file does. */
+export function readTrades(text: string, readsDayFirst = false): { rows: ImportRow[]; ignored: number; shorts: number; foreign: string[]; unclearDate?: string } {
   const { rows: cells, separator } = cellsOf(text.replace(/^\uFEFF/, ""));
   const find = (header: string[], column: Column) => {
     const names = header.map(squash);
@@ -125,10 +127,15 @@ export function readTrades(text: string): { rows: ImportRow[]; ignored: number; 
   const details = body.map((row) => squash(row[at.detail] ?? ""));
   const detail = ["order", "trade", "execution"].find((name) => details.includes(name));
 
-  const dayFirst = body.some((row) => Number(NUMERIC_DATE.exec(row[at.date] ?? "")?.[1]) > 12);
+  const numericDates = body.map((row) => NUMERIC_DATE.exec(row[at.date] ?? "")).filter((match) => match !== null && match[2] !== ".") as RegExpExecArray[];
+  const isDayFirst = numericDates.some((match) => Number(match[1]) > 12);
+  const isUnclear = !isDayFirst && !numericDates.some((match) => Number(match[3]) > 12);
+  const unclearDate = isUnclear ? numericDates.find((match) => match[1] !== match[3])?.[0] : undefined;
+  const dayFirst = isDayFirst || (unclearDate !== undefined && readsDayFirst);
   const feeColumns = header.flatMap((cell, i) => (FEES.some((name) => squash(name) === squash(cell)) ? [i] : []));
   let shorts = 0;
   const foreign = new Set<string>();
+  const cancelled: ImportRow[] = [];
   const rows = body.flatMap((row, i): ImportRow[] => {
     if (detail && details[i] !== detail) return [];
     if (actionColumns.some((at) => SHORT.test((row[at] ?? "").replace(/_/g, " ")))) {
@@ -165,6 +172,10 @@ export function readTrades(text: string): { rows: ImportRow[]; ignored: number; 
     if (isTransfer) return [{ date, symbol, trade_type, quantity, isTransfer }];
     // A price worked out from the total has the fee in it already
     const fee = price > 0 ? feeColumns.reduce((sum, i) => sum + Math.abs(numberIn(row[i], separator === ";") || 0), 0) : 0;
+    if (actionColumns.some((at) => CANCEL.test(row[at] ?? ""))) {
+      cancelled.push({ date, symbol: isDollars ? "DLR.TO" : symbol, trade_type, quantity });
+      return [];
+    }
     return [
       {
         date,
@@ -177,8 +188,14 @@ export function readTrades(text: string): { rows: ImportRow[]; ignored: number; 
       },
     ];
   });
+  // A cancellation takes back one trade: the last one like it up to that day
+  for (const { date, symbol, trade_type, quantity } of cancelled) {
+    const alike = rows.filter((row) => row.symbol === symbol && row.trade_type === trade_type && row.quantity === quantity && row.date <= date);
+    const last = alike.sort((a, b) => a.date.localeCompare(b.date)).pop();
+    if (last) rows.splice(rows.indexOf(last), 1);
+  }
   if (rows.length === 0) throw new Error("No buys or sells were found in that file.");
-  return { rows, ignored: cells.length - headerAt - 1 - rows.length - shorts - foreign.size, shorts, foreign: [...foreign] };
+  return { rows, ignored: cells.length - headerAt - 1 - rows.length - shorts - foreign.size, shorts, foreign: [...foreign], unclearDate };
 }
 
 const OLDEST_YEARS = 9;

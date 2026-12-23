@@ -81,6 +81,18 @@ describe("readTrades", () => {
     expect(foreign).toEqual([expect.stringContaining("SAP (bought in EUR")]);
   });
 
+  it("takes back a cancelled trade", () => {
+    const { rows } = readTrades("Date,Symbol,Action,Quantity,Price\n2025-06-12,KO,Buy,10,70\n2025-06-13,KO,Cancel Buy,-10,70\n2025-06-13,KO,Buy,8,71");
+    expect(rows).toMatchObject([{ trade_type: "BUY", quantity: 8 }]);
+  });
+
+  it("says when a date could be read two ways", () => {
+    const file = "Date,Symbol,Action,Quantity\n04/03/2025,KO,Buy,1";
+    expect(readTrades(file)).toMatchObject({ unclearDate: "04/03/2025", rows: [{ date: "2025-04-03" }] });
+    expect(readTrades(file, true).rows[0].date).toBe("2025-03-04");
+    expect(readTrades(file + "\n04/22/2025,KO,Buy,1", true)).toMatchObject({ unclearDate: undefined, rows: [{ date: "2025-04-03" }, {}] });
+  });
+
   it("leaves out both halves of a short sale", () => {
     const file = readTrades("Date,Symbol,Action,Quantity\n2025-06-12,AAPL,Sell Short,5\n2025-06-20,AAPL,Buy to Cover,5\n2025-06-20,SH,YOU BOUGHT PROSHARES SHORT S&P500,3");
     expect(file.rows).toMatchObject([{ symbol: "SH", trade_type: "BUY" }]);

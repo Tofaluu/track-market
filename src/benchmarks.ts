@@ -3,7 +3,8 @@ import type { Stock } from "./stocks";
 import { formatYahooSymbol } from "./services/yahooFinance";
 
 /** `name` is how it reads in a sentence. */
-export type Benchmark = { symbol: string; name: string };
+/** `before` stands in on the days before the fund existed, and `since` is its first day, when that matters. */
+export type Benchmark = { symbol: string; name: string; before?: string; since?: string };
 export type Benchmarks = { market: Benchmark; sector?: Benchmark };
 
 const US_MARKET: Benchmark = { symbol: "SPY", name: "The US market" };
@@ -16,7 +17,7 @@ const MEDIA: Benchmark = { symbol: "XLC", name: "Media and internet stocks" };
 const CONSUMER: Benchmark = { symbol: "XLY", name: "Consumer stocks" };
 const STAPLES: Benchmark = { symbol: "XLP", name: "Everyday-goods stocks" };
 const FINANCE: Benchmark = { symbol: "XLF", name: "Financial stocks" };
-const BITCOIN: Benchmark = { symbol: "IBIT", name: "Bitcoin" };
+const BITCOIN: Benchmark = { symbol: "IBIT", name: "Bitcoin", before: "BTC-USD" };
 const HEALTH: Benchmark = { symbol: "XLV", name: "Healthcare stocks" };
 const ENERGY: Benchmark = { symbol: "XLE", name: "Energy stocks" };
 const INDUSTRY: Benchmark = { symbol: "XLI", name: "Industrial stocks" };
@@ -92,6 +93,8 @@ export const isFund = (stock: Pick<Stock, "name" | "sector">) => stock.sector ==
 const BROAD_FUNDS = new Set(
   (
     "SPY VOO IVV SPLG SPYM VTI ITOT SCHB SCHX VV IWB IWV DFAC DFUS VT ACWI " +
+    // The same as mutual funds
+    "VTSAX VTSMX VITSX VFIAX VFINX VINIX VIIIX VTWAX FXAIX FSKAX FZROX FNILX SWPPX SWTSX " +
     "XEQT VEQT ZEQT TEQT HEQT XIC XIU VCN ZCN HXT VFV ZSP XUS XSP VSP VUN XUU HXS XAW VXC"
   ).split(" "),
 );

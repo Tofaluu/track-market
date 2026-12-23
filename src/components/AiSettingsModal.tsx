@@ -33,7 +33,7 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
 
   return (
     <Dialog onClose={onClose} labelledBy="settings-title">
-      <DialogHeader id="settings-title" title="Settings" onClose={onClose} />
+      <DialogHeader id="settings-title" title="Gemini key" onClose={onClose} />
 
       <form onSubmit={save} class="space-y-6 px-5 py-5">
         <section class="space-y-2">

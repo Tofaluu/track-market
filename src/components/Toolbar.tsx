@@ -1,15 +1,11 @@
-// Top toolbar: brand, market session, settings and account.
-import { useState } from "preact/hooks";
+// Top toolbar: brand, market session and account.
 import { APP_TITLE } from "../constants";
 import { store } from "../state";
-import { AiSettingsModal } from "./AiSettingsModal";
 import { supabase } from "../services/supabase";
 import { btn, size } from "./ui";
 
-const iconButton = `${btn.ghost} h-8 w-8`;
 
 export function Toolbar() {
-  const [isAiSettingsOpen, setIsAiSettingsOpen] = useState(false);
   const isOpen = store.isMarketOpen.value;
   return (
     <>
@@ -51,19 +47,6 @@ export function Toolbar() {
             {store.isListOpen.value ? "Portfolio" : "Stocks"}
           </button>
 
-          <button
-            type="button"
-            onClick={() => setIsAiSettingsOpen(true)}
-            title="Settings"
-            aria-label="Settings"
-            class={iconButton}
-          >
-            <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/>
-              <circle cx="12" cy="12" r="3"/>
-            </svg>
-          </button>
-
           {store.user.value ? (
             <div class="flex items-center gap-2 pl-1">
               <span class="hidden max-w-[10rem] truncate text-xs text-ink-muted sm:inline">
@@ -89,7 +72,6 @@ export function Toolbar() {
         </div>
       </header>
 
-      <AiSettingsModal isOpen={isAiSettingsOpen} onClose={() => setIsAiSettingsOpen(false)} />
     </>
   );
 }

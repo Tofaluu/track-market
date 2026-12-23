@@ -133,6 +133,8 @@ class StockStore {
   isAccountLoading = signal(this.savedGuest === null);
   /** The sample is bought at real prices, so it can't be made without them */
   sampleFailed = signal(false);
+  /** The database didn't answer, which must not look like an empty account */
+  accountFailed = signal(false);
   /** The database keeps the cash of a signed-in account; everyone else's is worked out from their trades. */
   private accountCash = signal<number | null>(null);
   private balance = computed(() => settle(this.trades.value, [...this.deposits.value, ...this.paid.value].reduce((sum, payment) => sum + payment.amount, this.startingCash.value)));
@@ -319,6 +321,7 @@ class StockStore {
 
   private async loadGuest() {
     this.accountCash.value = null;
+    this.accountFailed.value = false;
     const saved = read<GuestAccount>(GUEST_KEY);
     if (saved) {
       this.showGuest(saved);
@@ -453,8 +456,10 @@ class StockStore {
     ]);
     if (this.user.value?.id !== id || !this.inAccount.value) return;
     if (profile.error || transactions.error) {
-      this.showToast("Your portfolio couldn’t be loaded. Refresh to try again.");
+      this.accountFailed.value = true;
+      return;
     }
+    this.accountFailed.value = false;
     this.isSample.value = false;
     this.startedWith.value = CASH_IN_CAD;
     this.rawTrades.value = (transactions.data ?? []).map((row) => ({ ...row, quantity: Number(row.quantity), price: Number(row.price) }) as Trade);

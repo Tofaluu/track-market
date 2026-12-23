@@ -157,6 +157,18 @@ export function addUp(days: DaySplit[]): Stretch {
   };
 }
 
+/** Where the price would be by the end of every day, as a multiple of where it began, had some parts been all that moved it. */
+export function growthOf(days: Split[], ...parts: ("market" | "sector")[]): number[] {
+  let worth = 1;
+  return days.map((day) => (worth *= Math.max(1e-6, 1 + parts.reduce((sum, part) => sum + day[part], 0))));
+}
+
+/** What each part multiplied the price by over a stretch: the market alone, then with the sector, then all of it. */
+export function factorsOf(days: Split[]): { market: number; sector: number; own: number } {
+  const [market, both] = [growthOf(days, "market").pop() ?? 1, growthOf(days, "market", "sector").pop() ?? 1];
+  return { market, sector: both / market, own: days.reduce((worth, day) => worth * (1 + day.total), 1) / both };
+}
+
 /** Days when the company itself moved far more than it usually does, biggest first. */
 export function standoutDays(days: DaySplit[], limit = 5): DaySplit[] {
   const size = (day: DaySplit) => Math.abs(day.own) / (day.usual || Infinity);

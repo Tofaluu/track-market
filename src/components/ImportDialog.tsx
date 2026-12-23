@@ -17,17 +17,17 @@ export function ImportDialog() {
   const [text, setText] = useState("");
   const [isReading, setIsReading] = useState(false);
   const [problem, setProblem] = useState("");
-  const [found, setFound] = useState<(Imported & { ignored: number; shorts: number }) | null>(null);
+  const [found, setFound] = useState<(Imported & { ignored: number; shorts: number; dates?: { example: string; dayFirst: boolean } }) | null>(null);
   const close = () => (store.isImportOpen.value = false);
   if (!store.isImportOpen.value) return null;
 
-  const read = async (contents: string) => {
+  const read = async (contents: string, dayFirst = false) => {
     setIsReading(true);
     setProblem("");
     try {
-      const { rows, ignored, shorts, foreign } = readTrades(contents);
+      const { rows, ignored, shorts, foreign, unclearDate } = readTrades(contents, dayFirst);
       const built = await buildTrades(rows);
-      setFound({ ...built, skipped: [...foreign, ...built.skipped], ignored, shorts });
+      setFound({ ...built, skipped: [...foreign, ...built.skipped], ignored, shorts, dates: unclearDate ? { example: unclearDate, dayFirst } : undefined });
     } catch (error) {
       setProblem(error instanceof Error ? error.message : "That file couldn’t be read.");
     }
@@ -62,6 +62,14 @@ export function ImportDialog() {
             </strong>{" "}
             {flagged.length > 0 ? `Check the ${flagged.length === 1 ? "one" : flagged.length} marked below first.` : found.skipped.length > 0 ? "Some lines couldn’t be used, so check what was left out." : "Every price is close to what the stock traded at that day."}
           </p>
+          {found.dates && (
+            <p>
+              Dates like {found.dates.example} are read with the {found.dates.dayFirst ? "day" : "month"} first.{" "}
+              <button type="button" disabled={isReading} onClick={() => void read(text, !found.dates!.dayFirst)} class="text-ink underline decoration-ink-faint underline-offset-[3px] hover:decoration-ink">
+                Read the {found.dates.dayFirst ? "month" : "day"} first
+              </button>
+            </p>
+          )}
           <div class="max-h-60 overflow-y-auto rounded-lg border border-line">
             <table class="w-full text-xs">
               <thead class="sr-only">

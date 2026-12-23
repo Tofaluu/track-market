@@ -195,7 +195,7 @@ test("a purchase can be dated in the past, at that day's price", async ({ page }
 test("Gemini is asked only about the days on screen, and its links are checked", async ({ page }) => {
   await openApp(page, "/#/NVDA");
   await page.getByRole("button", { name: "Ask Gemini what happened" }).click();
-  await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Gemini key" })).toBeVisible();
   await page.getByLabel("Gemini API key").fill("made-up-key");
   await page.getByRole("button", { name: "Save" }).click();
   let prompt = "";

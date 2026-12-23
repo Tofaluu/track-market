@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addUp, splitDays, standoutDays, type DailyClose } from "./attribution";
+import { addUp, factorsOf, growthOf, splitDays, standoutDays, type DailyClose } from "./attribution";
 
 // Repeatable noise, so a failure can be reproduced
 function noise(seed: number) {
@@ -78,4 +78,17 @@ describe("addUp", () => {
 
 it("standoutDays picks the day the company did something, not the days the market did", () => {
   expect(standoutDays(days)[0].date).toBe(dateOf(391));
+});
+
+it("multiplies parts into the whole move, and leaves the company out where it says so", () => {
+  const days = [
+    { total: 0.1, market: 0.04, sector: 0.01, own: 0.05 },
+    { total: -0.3, market: -0.02, sector: 0.03, own: -0.31 },
+    { total: 0.5, market: 0.01, sector: 0.04, own: 0.45 },
+  ];
+  const { market, sector, own } = factorsOf(days);
+  expect(market).toBeCloseTo(1.04 * 0.98 * 1.01, 12);
+  expect(market * sector).toBeCloseTo(1.05 * 1.01 * 1.05, 12);
+  expect(market * sector * own).toBeCloseTo(1.1 * 0.7 * 1.5, 12);
+  expect(growthOf(days, "market", "sector").pop()).toBeCloseTo(market * sector, 12);
 });

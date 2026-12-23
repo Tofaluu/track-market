@@ -34,13 +34,14 @@ const MONTH_DAYS = 21;
 /** Kept here so it outlasts the loading screen after a trade or a change of currency */
 const chosenPeriod = signal<Period | null>(null);
 /** A stretch dragged out on the chart, from the close it starts at to the one it ends on. Takes over from the period. */
-const chosenRange = signal<{ from: string; to: string } | null>(null);
+/** `start` is the first day of the portfolio it was picked on, since it means nothing on another */
+const chosenRange = signal<{ from: string; to: string; start: string } | null>(null);
 
 const yearsLabel = (years: number) => (years < 1 ? `${Math.round(years * 12)} months` : Math.round(years) === 1 ? "1 year" : `${Math.round(years)} years`);
 const signed = (amount: number) => `${amount >= 0 ? "+" : "−"}${formatMoney(Math.abs(amount))}`;
 
 export function PortfolioView() {
-  const moves = store.sampleFailed.value ? "failed" : portfolioMoves.value;
+  const moves = store.sampleFailed.value || store.accountFailed.value ? "failed" : portfolioMoves.value;
   const isEmpty = moves !== "failed" && !store.isAccountLoading.value && store.trades.value.length === 0;
 
   return (
@@ -66,8 +67,8 @@ export function PortfolioView() {
         ) : moves === "failed" ? (
           <div role="alert">
             <h2 class="text-xl font-semibold text-ink">Your portfolio couldn’t be loaded</h2>
-            <p class="mt-1.5 text-sm text-ink-muted">Yahoo Finance didn’t send every price it needs.</p>
-            <button type="button" onClick={() => void (store.sampleFailed.value ? store.loadSample() : refreshPortfolio())} class={`${btn.secondary} ${size.md} mt-4`}>
+            <p class="mt-1.5 text-sm text-ink-muted">{store.accountFailed.value ? "Your account didn’t answer. Nothing in it has changed." : "Yahoo Finance didn’t send every price it needs."}</p>
+            <button type="button" onClick={() => void (store.accountFailed.value ? store.switchPortfolio(false) : store.sampleFailed.value ? store.loadSample() : refreshPortfolio())} class={`${btn.secondary} ${size.md} mt-4`}>
               Try again
             </button>
           </div>
@@ -129,7 +130,7 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
   const { dates, values, deposits, yardstick, yardstickName, holdings } = moves;
 
   const last = dates.length - 1;
-  const range = chosenRange.value;
+  const range = chosenRange.value?.start === dates[0] ? chosenRange.value : null;
   const [rangeFrom, rangeTo] = range ? [dates.indexOf(range.from), dates.indexOf(range.to)] : [-1, -1];
   const isRange = rangeFrom >= 0 && rangeTo > rangeFrom;
   // The day the period is measured from; -1 is the cash before the first trade
@@ -186,6 +187,14 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
   const isClear = verdict !== null && verdict.isClear && agrees;
   // With every company sold, there is nothing more to learn from waiting
   const ownsCompanies = rows.some((row) => row.worth > 0 && holdings.some((holding) => holding.stock === row.stock && holding.isCompany));
+  // Two companies pulling hard against each other say more than "no single cause"
+  const byOwn = rows.filter((row) => holdings.some((holding) => holding.stock === row.stock && holding.isCompany)).sort((a, b) => b.parts.own - a.parts.own);
+  const [best, worst] = [byOwn[0], byOwn[byOwn.length - 1]];
+  const dollars = (amount: number) => formatMoney(Math.abs(amount)).replace(/\.\d\d$/, "");
+  const contrast =
+    best && best.parts.own > Math.abs(total) * 0.3 && worst.parts.own < -Math.abs(total) * 0.3
+      ? `${companyName(best.stock.name)} itself made ${dollars(best.parts.own)}, ${companyName(worst.stock.name)} itself lost ${dollars(worst.parts.own)}.`
+      : undefined;
   const spunOff = holdings.some((holding) => holding.hasSpinOff);
   const dividends = rows.reduce((sum, row) => sum + row.days.reduce((paid, day) => paid + day.dividends, 0), 0);
   const chartFrom = period === "month" && !isRange ? Math.max(0, startIndex) : 0;
@@ -264,7 +273,7 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
 
       <section aria-label="Why it moved" class="mt-5">
         <p class="max-w-[26ch] text-3xl leading-tight font-semibold tracking-[-0.02em] text-balance text-ink sm:max-w-[32ch] sm:text-4xl sm:leading-[1.18]" aria-live="polite">
-          <Headline said={explainPortfolio(parts, invested, when, formatMoney, `the ${otherCurrency}`)} />
+          <Headline said={explainPortfolio(parts, invested, when, formatMoney, `the ${otherCurrency}`, contrast)} />
         </p>
         {versus !== null && Math.abs(versus) >= 1 && (
           <p class="mt-3 text-sm text-ink-muted">
@@ -285,7 +294,7 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
               deposits={deposits.slice(chartFrom)}
               money={formatMoney}
               range={isRange ? { from: rangeFrom - chartFrom, to: rangeTo - chartFrom } : null}
-              onRange={(picked) => (chosenRange.value = picked && { from: dates[picked.from + chartFrom], to: dates[picked.to + chartFrom] })}
+              onRange={(picked) => (chosenRange.value = picked && { from: dates[picked.from + chartFrom], to: dates[picked.to + chartFrom], start: dates[0] })}
             />
           </div>
         )}
@@ -439,6 +448,6 @@ function Holdings({ rows, accountValue, otherCurrency }: { rows: HoldingRow[]; a
 /** The account's value from the last known prices, for places that can't wait for the full history. */
 export function accountValue(): number | null {
   const moves = portfolioMoves.value;
-  if (moves && moves !== "failed" && !store.sampleFailed.value) return moves.values[moves.values.length - 1] ?? store.startingCash.value;
+  if (moves && moves !== "failed" && !store.sampleFailed.value && !store.accountFailed.value) return moves.values[moves.values.length - 1] ?? store.startingCash.value;
   return null;
 }

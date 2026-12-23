@@ -107,11 +107,11 @@ If any price can't be loaded, including a sector fund's, nothing is shown. Leavi
 ## What it can't tell you
 
 - **It describes, it doesn't prove.** The parts show what a stock moved along with, not what caused the move.
-- **Parts can be bigger than the move.** A stock that fell 27% while its sector soared can show a company part of −55%. The parts still add up; they just pull in opposite directions.
+- **Long stretches multiply.** Up to about half a year, a stock's parts add up to its move. Past that, sums stop making sense (a part can come to −293%), so the page shows what each part multiplied the price by: the market alone, then its sector on top, then the company. The first two together are where the price would be without the company, which is also the dashed line on the chart.
 - **Habits change.** A company that has just changed its business is still judged by last year's behaviour.
 - **A stock's own page follows its price**, so an ex-dividend day shows a small drop of its own there. Dividends are given beside it.
 - **New listings start unexplained.** A split needs about six months of prices, so what a stock did before that is shown as "Too early to split" and not credited to the company.
 - **Leaning funds aren't the market.** Funds of a whole market count as the market. Ones that lean one way, like the Nasdaq 100 or small companies, are split into the market and their own part.
 - **World funds hide some currency.** A fund like VT or XEQT holds stocks in dozens of currencies, and all of its movement counts as the market. Canadian funds holding only US stocks, like VFV, do have their US dollar part taken out, unless they hedge it.
 - **Some sectors have no fund.** Canadian telecoms are compared with the market alone, and the app says so. Canadian healthcare and consumer companies are compared with worldwide funds.
-- **Bitcoin stands in for a sector** for Coinbase and Strategy, because they follow it more closely than any fund of companies.
+- **Bitcoin stands in for a sector** for Coinbase and Strategy, because they follow it more closely than any fund of companies. Before 2024 there was no big Bitcoin fund, so Bitcoin's own price is used, which closes a few hours later than the stock market.

@@ -226,7 +226,7 @@ export async function fetchAllSplits(yahooSymbol: string): Promise<StockSplit[] 
 export type Listing = { symbol: string; name: string; sector: string; exchange: string; currency: Currency };
 
 const CANADIAN_EXCHANGES = new Set(["TOR", "VAN", "NEO", "CNQ"]);
-const US_EXCHANGES = new Set(["NYQ", "NMS", "NGM", "NCM", "PCX", "ASE", "BTS"]);
+const US_EXCHANGES = new Set(["NYQ", "NMS", "NGM", "NCM", "PCX", "ASE", "BTS", "NAS"]);
 
 /** The app writes the best known Toronto listings without ".TO", so a US stock with the same letters gets ".US". */
 export function appSymbol(yahooSymbol: string, isCanadian: boolean): string {
@@ -249,11 +249,12 @@ export async function searchListings(query: string): Promise<Listing[] | null> {
     quotes?.flatMap((quote) => {
       const isCanadian = CANADIAN_EXCHANGES.has(quote.exchange);
       if (!isCanadian && !US_EXCHANGES.has(quote.exchange)) return [];
-      if (quote.quoteType !== "EQUITY" && quote.quoteType !== "ETF") return [];
+      const isFund = quote.quoteType === "ETF" || quote.quoteType === "MUTUALFUND";
+      if (quote.quoteType !== "EQUITY" && !isFund) return [];
       return {
         symbol: appSymbol(quote.symbol, isCanadian),
         name: quote.longname ?? quote.shortname ?? quote.symbol,
-        sector: quote.quoteType === "ETF" ? "ETF" : [quote.industryDisp, quote.sectorDisp].filter(Boolean).join(" · "),
+        sector: isFund ? "ETF" : [quote.industryDisp, quote.sectorDisp].filter(Boolean).join(" · "),
         exchange: quote.exchDisp ?? quote.exchange,
         currency: isCanadian ? ("CAD" as const) : ("USD" as const),
       };

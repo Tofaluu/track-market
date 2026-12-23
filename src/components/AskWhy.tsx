@@ -70,9 +70,16 @@ export function AskWhy({ request }: { request: MoveRequest }) {
       ) : asking === key ? (
         <p class="flex h-7 items-center text-xs text-ink-muted">Searching the news from those days…</p>
       ) : (
+        <>
         <button type="button" onClick={() => void ask()} class={`${btn.secondary} ${size.sm}`}>
           Ask Gemini what happened
         </button>
+        {getGeminiApiKey() && (
+          <button type="button" onClick={() => setIsSettingsOpen(true)} class={`${btn.ghost} ${size.sm} ml-1`}>
+            Change key
+          </button>
+        )}
+        </>
       )}
       {failure?.key === key && (
         <p role="alert" class="mt-2 text-sm text-down">
