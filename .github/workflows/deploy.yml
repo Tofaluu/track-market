@@ -37,6 +37,11 @@ jobs:
       - name: Run tests
         run: npm test
 
+      - name: Run browser tests
+        run: |
+          npx playwright install --with-deps chromium
+          npm run test:e2e
+
       - name: Build application
         run: npm run build
         env:

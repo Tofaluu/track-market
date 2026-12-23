@@ -45,7 +45,7 @@ export const starterSymbols = (currency: Currency) => [...sampleSymbols(currency
 
 /** `isFunded` accounts begin with nothing, and money goes in on the days it was needed. */
 type Cash = { amount: number; currency: Currency; isFunded?: boolean };
-type GuestAccount = { trades: Trade[]; isSample: boolean; cash: Cash };
+type GuestAccount = { trades: Trade[]; isSample: boolean; cash: Cash; /** Companies an import had to leave out */ missing?: string[] };
 const CASH_IN_CAD: Cash = { amount: STARTING_CASH, currency: "CAD" };
 
 export type DateRange = { from: string; to: string };
@@ -133,6 +133,7 @@ class StockStore {
   private paid = computed(() => (this.dividends.value.trades === this.trades.value ? this.dividends.value.paid : []));
   /** What someone put in beyond the starting cash */
   deposits = computed(() => (this.isFunded.value ? depositsFor(this.trades.value, this.paid.value) : []));
+  missing = signal<string[]>(this.savedGuest?.missing ?? []);
   isSample = signal(this.savedGuest?.isSample ?? false);
   /** true while there's no telling yet whether the portfolio is empty */
   isAccountLoading = signal(this.savedGuest === null);
@@ -430,7 +431,7 @@ class StockStore {
   ownTrades = computed(() => (this.isSample.value ? [] : this.rawTrades.value));
 
   /** Takes the whole portfolio as it should be, `added` of its trades being new. */
-  async importTrades(imported: Trade[], added: number, adds: boolean) {
+  async importTrades(imported: Trade[], added: number, adds: boolean, missing: string[]) {
     const kept = new Set(this.rawTrades.value);
     const trades = imported.map((trade): Trade => {
       if (adds && kept.has(trade)) return trade;
@@ -446,7 +447,7 @@ class StockStore {
     }
     // Sold stocks need their sector too, to split what they did while they were held
     await this.listStocks(trades.map((trade) => trade.symbol));
-    this.replaceGuest({ trades, isSample: false, cash }, `${adds ? "Added" : "Imported"} ${added} ${added === 1 ? "trade" : "trades"}.`);
+    this.replaceGuest({ trades, isSample: false, cash, missing: [...new Set([...(adds ? this.missing.value : []), ...missing])] }, `${adds ? "Added" : "Imported"} ${added} ${added === 1 ? "trade" : "trades"}.`);
   }
 
   /** Swaps in another portfolio, with a way back to the one it replaces. */
@@ -465,9 +466,10 @@ class StockStore {
     void this.listHoldings();
   }
 
-  private guestAccount = (): GuestAccount => ({ trades: this.rawTrades.value, isSample: this.isSample.value, cash: this.startedWith.value });
+  private guestAccount = (): GuestAccount => ({ trades: this.rawTrades.value, isSample: this.isSample.value, cash: this.startedWith.value, ...(this.missing.value.length > 0 && { missing: this.missing.value }) });
 
-  private showGuest({ trades, isSample, cash }: GuestAccount) {
+  private showGuest({ trades, isSample, cash, missing = [] }: GuestAccount) {
+    this.missing.value = missing;
     this.rawTrades.value = trades;
     this.isSample.value = isSample;
     this.startedWith.value = cash ?? CASH_IN_CAD;

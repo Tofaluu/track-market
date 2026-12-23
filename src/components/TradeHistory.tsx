@@ -6,10 +6,11 @@ import { dayOfTrade, inOrder, type Trade } from "../ledger";
 import { totalOf } from "../portfolioMove";
 import type { HoldingMoves, PortfolioMoves } from "../portfolio";
 import { store } from "../state";
+import { switchesOf } from "../switches";
 import { dayLabel } from "./PortfolioChart";
 import { btn, size } from "./ui";
 
-const FIRST_SHOWN = 6;
+const FIRST_SHOWN = 8;
 /** Under this much of what was paid, the company's own part says nothing about the reason for buying it */
 const TELLING = 0.03;
 export const shareCount = (shares: number) => shares.toLocaleString("en-US", { maximumFractionDigits: 4 });
@@ -32,6 +33,9 @@ export function TradeHistory({ holdings }: { holdings: PortfolioMoves["holdings"
   const sales = trades.filter((trade) => trade.trade_type === "SELL" && bySymbol.has(trade.symbol));
   // What the shares that were sold would have gained since, had they been kept
   const missed = sales.reduce((sum, trade) => sum + trade.quantity * (worthNow(trade, bySymbol.get(trade.symbol)!) - trade.price), 0);
+  const canCompare = (trade: Trade) => bySymbol.has(trade.symbol);
+  const switches = switchesOf(trades.filter(canCompare), (trade) => worthNow(trade, bySymbol.get(trade.symbol)!) - trade.price);
+  const nameOf = (symbol: string) => companyName(bySymbol.get(symbol)!.stock.name);
   const tint = (part: number) => (part >= 0 ? "text-up" : "text-down");
   return (
     <section aria-labelledby="trades-heading" class="mt-4 text-sm">
@@ -60,6 +64,14 @@ export function TradeHistory({ holdings }: { holdings: PortfolioMoves["holdings"
                 <p class="text-xs text-ink-subtle">
                   <time dateTime={trade.created_at}>{dayLabel(dayOfTrade(trade), true)}</time>
                 </p>
+                {switches.has(trade.id) && (
+                  <p class="mt-1 text-xs leading-relaxed text-ink-muted">
+                    You put {switches.get(trade.id)!.spent < trade.price * trade.quantity * 0.9 ? "some of it" : "it"} into {switches.get(trade.id)!.into.map(nameOf).join(" and ")}.{" "}
+                    <span class="font-medium text-ink">
+                      {Math.abs(switches.get(trade.id)!.gained) < 1 ? "The swap has made no difference." : `The swap has ${switches.get(trade.id)!.gained > 0 ? "made" : "cost"} you ${formatMoney(Math.abs(switches.get(trade.id)!.gained))} so far.`}
+                    </span>
+                  </p>
+                )}
                 {trade.reason && (
                   <p class="mt-1 text-xs leading-relaxed text-ink-muted">
                     “{trade.reason}”{" "}
@@ -76,7 +88,15 @@ export function TradeHistory({ holdings }: { holdings: PortfolioMoves["holdings"
               {next && (
                 <p class="shrink-0 text-right text-xs tabular-nums text-ink-subtle">
                   <span class="block">
-                    <span class={`text-sm font-medium ${tint(next.total)}`}>{signed(next.total)}</span> since
+                    {trade.trade_type === "BUY" ? (
+                      <>
+                        <span class={`text-sm font-medium ${tint(next.total)}`}>{signed(next.total)}</span> since
+                      </>
+                    ) : (
+                      <>
+                        <span class={`text-sm font-medium ${tint(-next.total)}`}>{formatMoney(Math.abs(next.total))}</span> {next.total > 0 ? "missed" : "avoided"}
+                      </>
+                    )}
                   </span>
                   <span class="block">
                     {formatPart(next.total / (trade.price * trade.quantity))}

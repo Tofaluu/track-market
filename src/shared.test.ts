@@ -34,6 +34,6 @@ it("says what moved the portfolio without amounts", () => {
 
 it("turns down links that aren't whole or can't be true", () => {
   const hash = toHash(move);
-  for (const bad of [hash.replace("/VT", "/<b>"), hash.replace("/VT", ""), hash.replace("2026-12-22", "2026-99-99"), hash.replace("2026-12-22", "2025-12-22"), hash.replace("/3400/", "/34000/"), "#/NVDA/2026-10-14/2026-11-19"])
+  for (const bad of [hash.replace("/VT", "/<b>"), hash.replace("/VT", ""), hash.replace("2026-12-22", "2026-99-99"), hash.replace("2026-12-22", "2025-12-22"), hash.replace("/340000/", "/3400000/"), "#/NVDA/2026-10-14/2026-11-19"])
     expect(fromHash(bad)).toBeNull();
 });

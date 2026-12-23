@@ -197,7 +197,7 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
   const [best, worst] = [byOwn[0], byOwn[byOwn.length - 1]];
   const dollars = (amount: number) => formatMoney(Math.abs(amount)).replace(/\.\d\d$/, "");
   const contrast =
-    best && best.parts.own > Math.abs(total) * 0.3 && worst.parts.own < -Math.abs(total) * 0.3
+    best && parts.own * total > 0 && Math.abs(parts.own) >= Math.max(...[parts.market, parts.sector, parts.currency, parts.timing].map((part) => part * Math.sign(total))) && best.parts.own > Math.abs(total) * 0.3 && worst.parts.own < -Math.abs(total) * 0.3
       ? `${companyName(best.stock.name)} itself made ${dollars(best.parts.own)}, ${companyName(worst.stock.name)} itself lost ${dollars(worst.parts.own)}.`
       : undefined;
   const spunOff = holdings.some((holding) => holding.hasSpinOff);
@@ -217,7 +217,8 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
       return thinned([0, ...series.slice(startIndex + 1, endIndex + 1).map((value, i) => share(value - base - (added += deposits[startIndex + 1 + i])))]);
     };
     const hash = toHash({
-      from: dates[startIndex + 1],
+      // A stretch is measured from the close it starts at, as the headline says it
+      from: isRange ? startDate : dates[startIndex + 1],
       to: endDate,
       parts: { market: share(parts.market), sector: share(parts.sector), own: share(parts.own), currency: share(parts.currency), timing: share(parts.timing), unknown: share(parts.unknown) },
       versus: versus && share(versus),
@@ -363,6 +364,11 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
               : `Yet on an average day they did slightly ${verdict.isAhead ? "better" : "worse"} than their sectors. A few big swings made the difference.`}
             {agrees && !isClear && verdict.chance < 0.05 && " Anyone who keeps checking sees a number that small sooner or later."}
             {agrees && !isClear && ownsCompanies && verdict.chance < 0.2 && ` At this pace it would take ${verdict.yearsToTell === null ? `more than ${MOST_YEARS} years` : `about another ${yearsLabel(verdict.yearsToTell)}`} to tell.`}
+          </p>
+        )}
+        {store.missing.value.length > 0 && (
+          <p class="mt-3 max-w-prose text-sm leading-relaxed text-ink-muted">
+            {store.missing.value.join(", ")} {store.missing.value.length === 1 ? "isn’t" : "aren’t"} counted, with no prices to go by. Companies that disappear were bought out or failed, so your real record could be better or worse.
           </p>
         )}
       </RandomPickers>

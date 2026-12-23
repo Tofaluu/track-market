@@ -4,7 +4,7 @@ import { buildTrades, combine, readTrades, type Imported } from "../importTrades
 import { formatPrice } from "../format";
 import { adjustForSplits, dayOfTrade, settle } from "../ledger";
 import { store } from "../state";
-import { getStockExpectedCurrency } from "../stocks";
+import { formatYahooSymbol } from "../services/yahooFinance";
 import { Dialog, DialogHeader } from "./Dialog";
 import { shareCount } from "./TradeHistory";
 import { btn, input, segment, segmented, size } from "./ui";
@@ -28,19 +28,19 @@ export function ImportDialog() {
     setIsReading(true);
     setProblem("");
     try {
-      const { rows, ignored, shorts, foreign, unclearDate } = readTrades(contents, dayFirst);
+      const { rows, ignored, shorts, foreign, unread, unclearDate } = readTrades(contents, dayFirst);
       const built = await buildTrades(rows);
       setIncluded(new Set());
       setAdds(true);
       setCountsRepeats(false);
-      setFound({ ...built, skipped: [...foreign, ...built.skipped], ignored, shorts, dates: unclearDate ? { example: unclearDate, dayFirst } : undefined });
+      setFound({ ...built, skipped: [...unread, ...foreign, ...built.skipped], ignored, shorts, dates: unclearDate ? { example: unclearDate, dayFirst } : undefined });
     } catch (error) {
       setProblem(error instanceof Error ? error.message : "That file couldn’t be read.");
     }
     setIsReading(false);
   };
   const finish = async () => {
-    await store.importTrades(combined.trades, combined.added, isAdding);
+    await store.importTrades(combined.trades, combined.added, isAdding, missing);
     setFound(null);
     setText("");
     close();
@@ -54,6 +54,8 @@ export function ImportDialog() {
   const splits = { ...store.splits.value, ...found?.splits };
   const combined = combine(isAdding ? store.ownTrades.value : [], chosen, splits, countsRepeats);
   const endsWith = settle(adjustForSplits(combined.trades, splits)).positions.filter((position) => position.quantity > 1e-3);
+  // A record without its failures looks better than it was, so these are remembered
+  const missing = [...new Set([...(found?.unpriced ?? []), ...(found?.trades ?? []).filter((trade) => trade.isFarOff && !included.has(trade.id)).map((trade) => trade.symbol)])];
   const leftOut = [...(found?.skipped ?? []), ...combined.leftOut];
   // Repeats and sales of shares nobody bought are named below instead
   const used = new Set(combined.trades.map((trade) => trade.id));
@@ -111,7 +113,7 @@ export function ImportDialog() {
                     <td class="px-3 py-2 align-top whitespace-nowrap tabular-nums">{dayOfTrade(trade)}</td>
                     <td class="py-2 align-top text-ink-soft">
                       {trade.isTransfer ? (trade.trade_type === "BUY" ? "Moved in" : "Moved out") : trade.trade_type === "BUY" ? "Buy" : "Sell"} {shareCount(trade.quantity)} <span class="font-medium text-ink">{trade.symbol}</span>
-                      <span class="text-ink-subtle"> {getStockExpectedCurrency(trade.symbol) === "CAD" ? "Canada" : "US"}</span>
+                      <span class="text-ink-subtle"> {/\.(TO|V|NE|CN)$/.test(formatYahooSymbol(trade.symbol)) ? "Canada" : "US"}</span>
                       {trade.warning && <span class="block text-down">{trade.warning}</span>}
                       {trade.isFarOff && (
                         <label class="mt-1 flex w-fit cursor-pointer items-center gap-1.5 text-ink-muted">

@@ -33,3 +33,8 @@ it("compares a Canadian receipt for a US share with the US market", () => {
   expect(benchmarksFor(receipt)).toMatchObject({ market: { symbol: "SPY" }, sector: { symbol: "XLK" } });
   expect(benchmarksFor({ ...receipt, name: "Apple Inc." })).toMatchObject({ market: { symbol: "XIC.TO" } });
 });
+
+it("treats a US fund listed in Toronto in US dollars like the one in Canadian dollars", () => {
+  expect(isBroadFund({ symbol: "ZSP-U.TO", name: "BMO S&P 500", sector: "ETF" })).toBe(true);
+  expect(stockFromSymbol("ZSP-U.TO").currency).toBe("USD");
+});

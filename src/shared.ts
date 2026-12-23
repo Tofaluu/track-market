@@ -1,6 +1,6 @@
 // A portfolio's explanation small enough to live in a link: percentages only, no amounts and no stock names.
 // trackmarket.dev/#/shared/<first day>/<last day>/<market>/<sector>/<own>/<currency>/<timing>/<too early to split>/<against the fund>/<chance>/<fund>/<CAD or USD>[/line/<lowest>/<highest>/<points>][/sample]
-// The parts are in hundredths of a percent, and an x stands for something that wasn't worked out.
+// The parts are in ten-thousandths of a percent, so they still add up once rounded, and an x stands for something that wasn't worked out.
 import { formatPart, mainCause, type Said } from "./explainMove";
 import { NO_PARTS, totalOf, type MoneyParts } from "./portfolioMove";
 import type { Currency } from "./stocks";
@@ -20,8 +20,9 @@ export type SharedMove = {
 };
 
 const ORDER = ["market", "sector", "own", "currency", "timing", "unknown"] as const;
-const packed = (value: number | null) => (value === null ? "x" : String(Math.round(value * 10_000) || 0));
-const unpacked = (text: string) => (text === "x" ? null : Number(text) / 10_000);
+const SCALE = 1_000_000;
+const packed = (value: number | null) => (value === null ? "x" : String(Math.round(value * SCALE) || 0));
+const unpacked = (text: string) => (text === "x" ? null : Number(text) / SCALE);
 
 const POINTS = 48;
 /** Few enough points for a link */
@@ -46,7 +47,7 @@ export function toHash(move: SharedMove): string {
 
 /** Null for anything but a complete link, since anyone can type one. */
 export function fromHash(hash: string): SharedMove | null {
-  const match = /^#\/shared\/(\d{4}-\d\d-\d\d)\/(\d{4}-\d\d-\d\d)((?:\/-?\d{1,7}){6})\/(x|-?\d{1,7})\/(x|\d{1,5})\/(VT|XEQT)\/(CAD|USD)(?:\/line\/(-?\d{1,7})\/(-?\d{1,7})\/((?:[0-9a-z]{4}){2,48}))?(\/sample)?$/.exec(hash);
+  const match = /^#\/shared\/(\d{4}-\d\d-\d\d)\/(\d{4}-\d\d-\d\d)((?:\/-?\d{1,9}){6})\/(x|-?\d{1,9})\/(x|\d{1,7})\/(VT|XEQT)\/(CAD|USD)(?:\/line\/(-?\d{1,7})\/(-?\d{1,7})\/((?:[0-9a-z]{4}){2,48}))?(\/sample)?$/.exec(hash);
   if (!match || match[1] > match[2] || [match[1], match[2]].some((date) => Number.isNaN(Date.parse(date)))) return null;
   const parts = { ...NO_PARTS };
   match[3].slice(1).split("/").forEach((part, i) => (parts[ORDER[i]] = unpacked(part)!));

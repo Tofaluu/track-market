@@ -268,3 +268,12 @@ it("doesn't take a company's name for a transfer", () => {
 it("reads the action from a description when there's no column for it", () => {
   expect(readTrades("Transaction Date,Activity Description,Symbol,Quantity,Price\n2025-01-16,Buy,KO,3,60").rows[0]).toMatchObject({ trade_type: "BUY", quantity: 3 });
 });
+
+it("keeps shares an employer gave, and names the lines it can't read", () => {
+  const { rows, unread } = readTrades("Date,Action,Symbol,Description,Quantity,Price\n03/20/2025,Stock Plan Activity,NVDA,NVIDIA,30,\n03/21/2025,Mandatory Reorg Exc,ACME,ACME,12,\n03/24/2025,Qualified Dividend,KO,COCA COLA,3,\n03/25/2025,Journaled Shares,KO,COCA COLA,-3,");
+  expect(rows).toEqual([
+    { date: "2025-03-20", symbol: "NVDA", trade_type: "BUY", quantity: 30, isGrant: true },
+    { date: "2025-03-25", symbol: "KO", trade_type: "SELL", quantity: 3, isTransfer: true },
+  ]);
+  expect(unread).toEqual(["12 ACME on 2025-03-21 (“Mandatory Reorg Exc” isn’t something TrackMarket can read)"]);
+});

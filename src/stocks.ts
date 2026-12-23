@@ -23,7 +23,8 @@ const TORONTO_SYMBOLS = new Set([
 export function getStockExpectedCurrency(symbol: string, sector?: string, explicitCurrency?: string): Currency {
   if (explicitCurrency === "CAD" || explicitCurrency === "USD") return explicitCurrency;
   const clean = symbol.trim().toUpperCase();
-  if (clean.endsWith(".US")) return "USD";
+  // Toronto lists some funds in US dollars too, as in ZSP-U.TO
+  if (/(\.US|-U\.TO)$/.test(clean)) return "USD";
   if (/\.(TO|V|NE|CN)$/.test(clean) || TORONTO_SYMBOLS.has(clean)) return "CAD";
   return sector && /Canadian|TSX/.test(sector) ? "CAD" : "USD";
 }

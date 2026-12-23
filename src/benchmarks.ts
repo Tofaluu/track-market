@@ -97,19 +97,21 @@ const BROAD_FUNDS = new Set(
     "XEQT VEQT ZEQT TEQT HEQT XIC XIU VCN ZCN HXT VFV ZSP XUS XSP VSP VUN XUU HXS XAW VXC"
   ).split(" "),
 );
-export const isBroadFund = (stock: Pick<Stock, "symbol" | "name" | "sector">) => isFund(stock) && BROAD_FUNDS.has(stock.symbol.replace(/\.(TO|US)$/, ""));
+/** The letters alone, whichever exchange or currency it's listed in */
+const bare = (symbol: string) => symbol.replace(/(-U)?\.(TO|US)$/, "");
+export const isBroadFund = (stock: Pick<Stock, "symbol" | "name" | "sector">) => isFund(stock) && BROAD_FUNDS.has(bare(stock.symbol));
 
 /** Holds nothing but US dollars, and is mostly used to change money cheaply. */
 export const isDollarFund = (symbol: string) => symbol === "DLR.TO";
 
 /** Canadian funds of US stocks that don't hedge, so the US dollar moves them as much as it moves the stocks. */
 const US_IN_CANADA = new Set("VFV ZSP XUS VUN XUU HXS".split(" "));
-export const holdsDollars = (stock: Pick<Stock, "symbol" | "name" | "sector">) => isFund(stock) && US_IN_CANADA.has(stock.symbol.replace(/\.TO$/, ""));
+export const holdsDollars = (stock: Pick<Stock, "symbol" | "name" | "sector">) => isFund(stock) && US_IN_CANADA.has(bare(stock.symbol));
 
 /** Receipts for US shares trade in Toronto, with the exchange rate hedged away, so they move as the US share does. */
 const isReceipt = (name: string) => name.endsWith("(CDR)");
 const tradesInCanada = (stock: Pick<Stock, "symbol" | "name" | "sector" | "currency">) =>
-  /\.(TO|V|NE|CN)$/.test(formatYahooSymbol(stock.symbol, stock.sector, stock.currency)) && !isReceipt(stock.name);
+  /\.(TO|V|NE|CN)$/.test(formatYahooSymbol(stock.symbol, stock.sector, stock.currency)) && !isReceipt(stock.name) && !stock.symbol.endsWith("-U.TO");
 
 /** Nothing for funds: they hold many companies, so there is no single company's part to find. */
 export function benchmarksFor(stock: Pick<Stock, "symbol" | "name" | "sector" | "currency">): Benchmarks | null {

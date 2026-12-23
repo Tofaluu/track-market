@@ -75,7 +75,19 @@ export function explainPortfolio(parts: MoneyParts, before: number, when: string
     ],
     Math.sign(total),
   );
+  // Without one cause, the two that pushed hardest the same way say more than nothing
+  const pushes = [
+    { push: parts.market, text: "the market" },
+    { push: parts.sector, text: "your sectors" },
+    { push: parts.own, text: "your companies" },
+    { push: parts.currency, text: currency },
+  ]
+    .map(({ push, text }) => ({ push: push * Math.sign(total), text }))
+    .filter(({ push }) => push > 0)
+    .sort((a, b) => b.push - a.push);
+  const [first, second] = pushes;
+  const isPair = second && first.push + second.push >= 0.75 * pushes.reduce((sum, { push }) => sum + push, 0);
   const percent = Math.abs((total / before) * 100).toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
   const moved = `${total > 0 ? "Up" : "Down"} ${money(Math.abs(total))} (${percent}%) ${when}`;
-  return { headline: main ? `${moved}, ${main.text}.` : contrast ? `${moved}. ${contrast}` : `${moved}, with no single cause.`, cause: main?.cause };
+  return { headline: main ? `${moved}, ${main.text}.` : contrast ? `${moved}. ${contrast}` : isPair ? `${moved}, mostly ${first.text} and ${second.text}.` : `${moved}, with no single cause.`, cause: main?.cause };
 }

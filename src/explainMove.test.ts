@@ -1,3 +1,5 @@
+import { explainPortfolio } from "./explainMove";
+import { NO_PARTS } from "./portfolioMove";
 import { expect, it } from "vitest";
 import { explainMove } from "./explainMove";
 
@@ -27,4 +29,9 @@ it("points to the news only when the company's own part is far outside its norma
   expect(say(0, 0, 0.015).detail).toContain("within its normal range");
   expect(say(0, 0, 0.025).detail).toContain("bigger than usual");
   expect(say(0, 0, -0.04).detail).toContain("look for company news");
+});
+
+it("names the two that pushed hardest when no one cause did most of it", () => {
+  const parts = { ...NO_PARTS, market: -255, sector: -330, own: 315, currency: -130 };
+  expect(explainPortfolio(parts, 100_000, "today", (amount) => `$${amount}`).headline).toBe("Down $400 (0.4%) today, mostly your sectors and the market.");
 });

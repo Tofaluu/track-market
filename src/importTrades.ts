@@ -17,6 +17,8 @@ export type ImportRow = {
   fee?: number;
   /** Shares moved in from another broker (a BUY) or out to one (a SELL). What they cost there isn't known. */
   isTransfer?: boolean;
+  /** Given by an employer rather than bought */
+  isGrant?: boolean;
 };
 
 function cellsOf(text: string): { rows: string[][]; separator: string } {
@@ -90,13 +92,17 @@ const SHORT = /\b(sell short|sold short|short sell|short sale|buy to cover|bough
 
 const CANCEL = /\b(cancel(led|ed)?|cxl|reversal|reversed)\b/i;
 /** Words, or the codes Robinhood (ACATI, ACATO) and Questrade (TF6) use. It has to come first: "YOU SOLD ENERGY TRANSFER LP" is a sale. */
-const TRANSFER = /^((incoming|outgoing|internal|account|asset|share|stock|security|securities|full|partial|customer|acat) )*(transfer(s|red)?|acat[a-z]*|tf[io6]n?)\b/i;
+const TRANSFER = /^((incoming|outgoing|internal|account|asset|share|stock|security|securities|full|partial|customer|acat) )*(transfer(s|red)?|acat[a-z]*|tf[io6]n?|journal(l?ed)?)\b/i;
 /** Without a word for the direction, the shares' sign says it */
 function transferSide(action: string, quantity: number): Trade["trade_type"] {
   if (/\b(in|incoming|received|acati|tfin?)\b/i.test(action)) return "BUY";
   if (/\b(out|outgoing|delivered|acato)\b/i.test(action)) return "SELL";
   return quantity < 0 ? "SELL" : "BUY";
 }
+
+const GRANT = /\b(stock plan activity|restricted stock|rsus?|vest(ed|ing)?|(stock|share) (award|grant))\b/i;
+/** Lines that mention shares without moving any */
+const NOT_SHARES = /\b(divid|interest|split|tax|fee|adr|credit|lending|lent|option|assigned|exercis|deposit|withdraw|cash|margin)/i;
 
 /** Whichever word comes first decides, so a sale of "HUBBELL INC CLASS B" stays a sale. */
 function sideOf(action: string): Trade["trade_type"] | null {
@@ -108,7 +114,7 @@ function sideOf(action: string): Trade["trade_type"] | null {
 
 /** Picks the trades out of a broker's file. Throws a readable message when it isn't one. */
 /** `readsDayFirst` settles dates like 04/03/2025 when nothing else in the file does. */
-export function readTrades(text: string, readsDayFirst = false): { rows: ImportRow[]; ignored: number; shorts: number; foreign: string[]; unclearDate?: string } {
+export function readTrades(text: string, readsDayFirst = false): { rows: ImportRow[]; ignored: number; shorts: number; foreign: string[]; unread: string[]; unclearDate?: string } {
   const { rows: cells, separator } = cellsOf(text.replace(/^\uFEFF/, ""));
   const find = (header: string[], column: Column) => {
     const names = header.map(squash);
@@ -143,6 +149,7 @@ export function readTrades(text: string, readsDayFirst = false): { rows: ImportR
   const feeColumns = header.flatMap((cell, i) => (FEES.some((name) => squash(name) === squash(cell)) ? [i] : []));
   let shorts = 0;
   const foreign = new Set<string>();
+  const unread: string[] = [];
   const cancelled: ImportRow[] = [];
   const rows = body.flatMap((row, i): ImportRow[] => {
     if (detail && details[i] !== detail) return [];
@@ -156,9 +163,14 @@ export function readTrades(text: string, readsDayFirst = false): { rows: ImportR
     const quantity = Math.abs(number("quantity"));
     const actions = actionColumns.map((at) => (row[at] ?? "").replace(/_/g, " "));
     const isTransfer = actions.some((action) => TRANSFER.test(action)) && !actions.some((action) => /^(you )?(buy|bought|sell|sold)\b/i.test(action));
-    const trade_type = isTransfer ? transferSide(actions.join(" "), number("quantity")) : actionColumns.length === 0 ? (number("quantity") < 0 ? "SELL" : "BUY") : (actionColumns.map((i) => sideOf(row[i] ?? "")).find((side) => side !== null) ?? null);
+    const isGrant = actions.some((action) => GRANT.test(action)) && actions.every((action) => sideOf(action) === null);
+    const trade_type = isTransfer || isGrant ? transferSide(actions.join(" "), number("quantity")) : actionColumns.length === 0 ? (number("quantity") < 0 ? "SELL" : "BUY") : (actionColumns.map((i) => sideOf(row[i] ?? "")).find((side) => side !== null) ?? null);
     const date = dateIn(cell("date"), dayFirst);
     const symbol = cell("symbol").toUpperCase().replace(/^(TSX|TSE|NYSE|NASDAQ):/, "").replace(/^\./, "").replace(/[ /]/, ".").replace(/^DLR[.-]U(\.TO)?$/, "DLR.U");
+    if (!trade_type && date && quantity > 0 && /^[A-Z][A-Z0-9.-]{0,9}$/.test(symbol) && !NOT_SHARES.test(actions.join(" ")) && actions.some(Boolean)) {
+      unread.push(`${quantity} ${symbol} on ${date} (“${actions.find(Boolean)}” isn’t something TrackMarket can read)`);
+      return [];
+    }
     if (!trade_type || !date || !(quantity > 0) || !/^[A-Z0-9.^-]{1,12}$/.test(symbol)) return [];
     // Money-market funds are where brokers park cash, not something anyone picked
     if (/^[A-Z]{3}XX$/.test(symbol)) return [];
@@ -179,6 +191,7 @@ export function readTrades(text: string, readsDayFirst = false): { rows: ImportR
     // DLR and DLR.U are the same shares in two currencies: people buy one and sell the other to change money
     const isDollars = symbol === "DLR.U";
     if (isTransfer) return [{ date, symbol, trade_type, quantity, isTransfer }];
+    if (isGrant) return [{ date, symbol, trade_type, quantity, isGrant }];
     // A price worked out from the total has the fee in it already
     const fee = price > 0 ? feeColumns.reduce((sum, i) => sum + Math.abs(numberIn(row[i], separator === ";") || 0), 0) : 0;
     if (actionColumns.some((at) => CANCEL.test(row[at] ?? ""))) {
@@ -204,7 +217,7 @@ export function readTrades(text: string, readsDayFirst = false): { rows: ImportR
     if (last) rows.splice(rows.indexOf(last), 1);
   }
   if (rows.length === 0) throw new Error("No buys or sells were found in that file.");
-  return { rows, ignored: cells.length - headerAt - 1 - rows.length - shorts - foreign.size, shorts, foreign: [...foreign], unclearDate };
+  return { rows, ignored: cells.length - headerAt - 1 - rows.length - shorts - foreign.size - unread.length, shorts, foreign: [...foreign], unread, unclearDate };
 }
 
 const OLDEST_YEARS = 9;
@@ -234,7 +247,7 @@ const inBoth = (price: number, currency: Currency, usdToCad: number) =>
 
 /** `warning` marks a row worth a second look before importing it. */
 export type ImportedTrade = Trade & { currency: Currency; paid: number; warning?: string; /** So far from the day's price that it may be another company */ isFarOff?: boolean };
-export type Imported = { trades: ImportedTrade[]; skipped: string[]; splits: Record<string, StockSplit[]> };
+export type Imported = { trades: ImportedTrade[]; skipped: string[]; /** Companies with no prices any more */ unpriced: string[]; splits: Record<string, StockSplit[]> };
 
 /** One listing a symbol could mean, and the currency its prices would be in. */
 type Candidate = { symbol: string; priced: Currency };
@@ -259,11 +272,12 @@ function candidatesFor({ symbol, currency }: ImportRow): Candidate[] {
   const yahoo = isMarked ? symbol.replace(/\.VN$/, ".V").replace(/\.(?=.*\.)/g, "-") : (SHARE_CLASSES[symbol] ?? symbol.replace(".", "-"));
   const canadian = appSymbol(isMarked ? yahoo : `${yahoo}.TO`, true);
   const american = appSymbol(yahoo, false);
-  if (isMarked) return [{ symbol: canadian, priced: currency ?? "CAD" }];
+  const native = getStockExpectedCurrency(canadian);
+  if (isMarked) return [{ symbol: canadian, priced: currency ?? native }];
   // A Canadian broker can report a US stock in Canadian dollars
   if (currency === "CAD") return [{ symbol: canadian, priced: "CAD" }, { symbol: american, priced: "CAD" }];
   if (currency === "USD") return [{ symbol: american, priced: "USD" }, { symbol: canadian, priced: "USD" }];
-  return [{ symbol: american, priced: "USD" }, { symbol: canadian, priced: "CAD" }];
+  return [{ symbol: american, priced: "USD" }, { symbol: canadian, priced: native }];
 }
 
 const FAR_OFF = 0.2;
@@ -271,6 +285,7 @@ const FAR_OFF = 0.2;
 /** Works out which stock each row means, and what it cost in both currencies. */
 export async function buildTrades(rows: ImportRow[], now = new Date()): Promise<Imported> {
   const skipped = new Set<string>();
+  const unpriced = new Set<string>();
   const today = now.toISOString().slice(0, 10);
   const oldest = `${now.getFullYear() - OLDEST_YEARS}${today.slice(4)}`;
   const rates = await fetchDailyCloses("USDCAD=X", "10y");
@@ -307,6 +322,7 @@ export async function buildTrades(rows: ImportRow[], now = new Date()): Promise<
       // Only then the smaller Canadian exchanges, which few files need
       if (listed.length === 0 && !group[0].symbol.includes(".")) listed = await findListed([".V", ".NE", ".CN"].map((exchange) => ({ symbol: group[0].symbol + exchange, priced: group[0].currency ?? "CAD" })));
       if (listed.length === 0) {
+        unpriced.add(group[0].symbol);
         skipped.add(`${group[0].symbol} (no prices: taken over, delisted, or not a US or Canadian stock)`);
         return;
       }
@@ -345,6 +361,8 @@ export async function buildTrades(rows: ImportRow[], now = new Date()): Promise<
             ? undefined
           : row.isTransfer
             ? "Moved in from another broker, so it counts from that day"
+          : row.isGrant
+            ? "Given to you, so it counts from that day’s price"
             : error !== null && error > FAR_OFF
             ? `It closed at ${close.price.toFixed(2)} ${native} that day`
             : isGuess
@@ -367,9 +385,15 @@ export async function buildTrades(rows: ImportRow[], now = new Date()): Promise<
     }),
   );
 
+  // The same shares can be bought in Toronto and sold in New York. A receipt or a namesake isn't the same share.
+  for (const trade of trades) {
+    const name = histories.get(trade.symbol)?.name;
+    const twin = name && getStockExpectedCurrency(trade.symbol) === "USD" && trades.find((other) => getStockExpectedCurrency(other.symbol) === "CAD" && histories.get(other.symbol)?.name === name);
+    if (twin) trade.symbol = twin.symbol;
+  }
   const splits = Object.fromEntries([...histories].map(([symbol, { splits: found }]) => [symbol, found]));
   if (trades.length === 0) throw new Error("None of those trades could be matched to a US or Canadian stock.");
-  return { trades, skipped: [...skipped], splits };
+  return { trades, skipped: [...skipped], unpriced: [...unpriced], splits };
 }
 
 const TRANSFER_DAYS = 30;

@@ -179,7 +179,7 @@ export type StockSplit = { date: string; ratio: number };
 /** Paid per share, in the stock's own currency, to whoever held it before `date`. */
 export type Dividend = { date: string; amount: number };
 /** `spinOffs` handed holders shares in another company. Yahoo writes them as splits, though nobody's share count changed. */
-export type DailyHistory = { closes: DailyClose[]; splits: StockSplit[]; spinOffs: StockSplit[]; dividends: Dividend[] };
+export type DailyHistory = { closes: DailyClose[]; splits: StockSplit[]; spinOffs: StockSplit[]; dividends: Dividend[]; /** Left out for Canadian receipts, which carry the name of the US company */ name?: string };
 
 const CANADIAN_LISTING = /\.(TO|V|NE|CN)$/;
 const divisor = (a: number, b: number): number => (b ? divisor(b, a % b) : a);
@@ -198,6 +198,10 @@ export function partsOfSplit(to: number, from: number, isCanadian: boolean): { s
   return { split: 1 / mergedInto, spinOff: ratio * mergedInto, merged: 1 };
 }
 
+/** Yahoo restates a receipt's Toronto prices for a split, but only lists the split itself under its other exchange. */
+const splitsOfReceipt = async (yahooSymbol: string) =>
+  yahooSymbol.endsWith(".TO") ? Object.values<any>((await fetchChart(yahooSymbol.replace(/TO$/, "NE"), "range=10y&interval=1d&events=split", 8000))?.events?.splits ?? {}) : [];
+
 const dailyCache = new Map<string, { at: number; history: Promise<DailyHistory> }>();
 const DAILY_CACHE_MS = 60_000;
 
@@ -211,12 +215,13 @@ export function fetchDailyHistory(yahooSymbol: string, range: "2y" | "10y"): Pro
   if (cached && Date.now() - cached.at < DAILY_CACHE_MS) return cached.history;
 
   const isCanadian = CANADIAN_LISTING.test(yahooSymbol);
-  const history = fetchChart(yahooSymbol, `range=${range}&interval=1d&events=split%7Cdiv`, 8000).then((result) => {
+  const history = fetchChart(yahooSymbol, `range=${range}&interval=1d&events=split%7Cdiv`, 8000).then(async (result) => {
+    const isReceipt = /\bCDR\b/.test(result?.meta.shortName ?? "");
     const dayOf = (timestamp: number) => tradingDay(timestamp, result.meta.exchangeTimezoneName);
     const byDay = new Map(result ? ticksOf(result, true).map((tick) => [dayOf(tick.timestamp), tick.price]) : []);
     // A failed download must not be remembered as "no history"
     if (byDay.size === 0) dailyCache.delete(key);
-    const changes = Object.values<any>(result?.events?.splits ?? {}).map((split) => ({
+    const changes = [...Object.values<any>(result?.events?.splits ?? {}), ...(isReceipt ? await splitsOfReceipt(yahooSymbol) : [])].map((split) => ({
       date: dayOf(split.date),
       ...partsOfSplit(split.numerator, split.denominator, isCanadian),
     }));
@@ -232,7 +237,7 @@ export function fetchDailyHistory(yahooSymbol: string, range: "2y" | "10y"): Pro
       .map(({ date, amount }) => ({ date, amount: lowered(date, unmerged(date, amount)) }))
       .filter((paid) => paid.amount > 0)
       .sort((a, b) => a.date.localeCompare(b.date));
-    return { closes: [...byDay].map(([date, close]) => ({ date, close: unmerged(date, close) })), splits: only("split"), spinOffs, dividends };
+    return { closes: [...byDay].map(([date, close]) => ({ date, close: unmerged(date, close) })), splits: only("split"), spinOffs, dividends, name: isReceipt ? undefined : result?.meta.longName };
   });
   dailyCache.set(key, { at: Date.now(), history });
   return history;
@@ -250,7 +255,7 @@ export async function fetchAllSplits(yahooSymbol: string): Promise<StockSplit[] 
 export type Listing = { symbol: string; name: string; sector: string; exchange: string; currency: Currency };
 
 const CANADIAN_EXCHANGES = new Set(["TOR", "VAN", "NEO", "CNQ"]);
-const US_EXCHANGES = new Set(["NYQ", "NMS", "NGM", "NCM", "PCX", "ASE", "BTS", "NAS"]);
+const US_EXCHANGES = new Set(["NYQ", "NMS", "NGM", "NCM", "PCX", "ASE", "BTS", "NAS", "PNK", "OQX", "OQB", "OID"]);
 
 /** The app writes the best known Toronto listings without ".TO", so a US stock with the same letters gets ".US". */
 export function appSymbol(yahooSymbol: string, isCanadian: boolean): string {

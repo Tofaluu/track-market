@@ -5,6 +5,7 @@ import { formatMoney } from "../format";
 import type { PortfolioMoves } from "../portfolio";
 import { playRandomPickers, type PickersResult } from "../randomPickers";
 import { store } from "../state";
+import { dayLabel } from "./PortfolioChart";
 import { btn, size } from "./ui";
 
 const signed = (amount: number) => `${amount >= 0 ? "+" : "−"}${formatMoney(Math.abs(amount)).replace(/\.\d\d$/, "")}`;
@@ -125,7 +126,7 @@ export function RandomPickers({ moves, children }: { moves: PortfolioMoves; chil
             </strong>{" "}
             {result.ranked
               ? "This is what the same money would have made in each, bought and sold on the same days."
-              : `Each dot put the same money in the same sectors on the same days, but ${result.isEveryWay ? "with other companies. This is every way to pick them" : "picked the companies at random"}. These are whole gains, the market’s part included.`}
+              : `Each dot put the same money in the same sectors on the same days, but ${result.isEveryWay ? "with other companies. This is every way to pick them" : "picked the companies at random"}. These are whole gains since ${dayLabel(moves.dates[0])}, with the market’s part in and dividends put back into the stock.`}
           </p>
           {result.ranked ? (
             <Ranking name={moves.holdings.find((holding) => holding.isCompany && !result.leftOut.includes(holding.stock.symbol))!.stock.symbol} yours={result.yours} ranked={result.ranked} />
