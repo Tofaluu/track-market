@@ -1,5 +1,7 @@
 import { useEffect } from "preact/hooks";
 import { AuthModal } from "./components/AuthModal";
+import { ErrorBoundary } from "./components/ErrorBoundary";
+import { ImportDialog } from "./components/ImportDialog";
 import { focusSearch, PortfolioView } from "./components/PortfolioView";
 import { StatusBar } from "./components/StatusBar";
 import { StockList } from "./components/StockList";
@@ -42,12 +44,13 @@ export function App() {
       <div class="flex min-h-0 flex-1">
         <StockList />
         <section class={`min-w-0 flex-1 ${store.isListOpen.value && !stock ? "hidden md:block" : ""}`}>
-          {stock ? <StockView stock={stock} /> : <PortfolioView />}
+          <ErrorBoundary key={stock?.symbol ?? ""}>{stock ? <StockView stock={stock} /> : <PortfolioView />}</ErrorBoundary>
         </section>
       </div>
       <StatusBar />
       <AuthModal />
       <TradeModal isOpen={store.isTradeModalOpen.value} onClose={() => (store.isTradeModalOpen.value = false)} />
+      <ImportDialog />
       <Toast />
     </main>
   );

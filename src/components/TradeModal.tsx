@@ -1,8 +1,10 @@
 // Paper-trade dialog.
-import { useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import { store } from "../state";
 import { formatPrice } from "../format";
 import type { Stock } from "../stocks";
+import { pastPriceInCad } from "../importTrades";
+import { fetchDailyHistory, formatYahooSymbol, tradingDay, type StockSplit } from "../services/yahooFinance";
 import { Dialog, DialogHeader } from "./Dialog";
 import { btn, input, segment, segmented, size } from "./ui";
 
@@ -31,27 +33,45 @@ function TradeDialog({ stock, onClose }: { stock: Stock; onClose: () => void }) 
   const [shares, setShares] = useState("1");
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+  const today = tradingDay(Date.now() / 1000);
+  const [date, setDate] = useState(today);
+  const isPast = date !== today;
+  const [past, setPast] = useState<{ date: string; price: number | null; splits: StockSplit[] } | null>(null);
+  useEffect(() => {
+    if (!isPast) return;
+    let isCurrent = true;
+    void Promise.all([pastPriceInCad(stock.symbol, date, stock.currency), fetchDailyHistory(formatYahooSymbol(stock.symbol, stock.sector, stock.currency), "10y")]).then(
+      ([price, { splits }]) => isCurrent && setPast({ date, price, splits }),
+    );
+    return () => {
+      isCurrent = false;
+    };
+  }, [date]);
 
   const rate = store.usdToCad.value;
   const isDisplayCad = store.displayCurrency.value === "CAD" || rate === null;
   const currencyLabel = isDisplayCad ? "CAD" : "USD";
-  const price = store.priceInCad(stock);
+  const price = !isPast ? store.priceInCad(stock) : past?.date === date ? past.price : null;
   const priceAvailable = price !== null;
   const priceCad = price ?? 0;
   const toDisplay = (cad: number) => (isDisplayCad ? cad : cad / rate);
 
-  const numShares = /^\d+$/.test(shares.trim()) ? Number(shares) : 0;
+  // Imported portfolios can hold part of a share, which has to be sellable
+  const numShares = (tradeType === "BUY" ? /^\d+$/ : /^\d*\.?\d+$/).test(shares.trim()) ? Number(shares) : 0;
   const cashCad = store.cash.value;
   const ownedShares = store.positions.value.find((p) => p.symbol === stock.symbol)?.quantity || 0;
   const maxShares = tradeType === "BUY" ? priceAvailable ? Math.max(0, Math.floor(cashCad / priceCad)) : 0 : ownedShares;
-  const exceedsLimit = numShares > maxShares;
+  // What was affordable on a past day depends on every trade since, so that's checked when it's placed
+  const exceedsLimit = !isPast && numShares > maxShares;
 
   const handleSubmit = async (e: Event) => {
     e.preventDefault();
     if (numShares <= 0 || loading || !priceAvailable) return;
     setLoading(true);
     setErrorMsg("");
-    const problem = await store.placeTrade(stock, tradeType, numShares).catch(() => "The order didn’t go through. Try again.");
+    const problem = await store
+      .placeTrade(stock, tradeType, numShares, isPast && past ? { date, price: priceCad, splits: past.splits } : undefined)
+      .catch(() => "The order didn’t go through. Try again.");
     setLoading(false);
     if (problem) setErrorMsg(problem);
     else onClose();
@@ -90,7 +110,7 @@ function TradeDialog({ stock, onClose }: { stock: Stock; onClose: () => void }) 
               type="number"
               inputMode="numeric"
               min="1"
-              step="1"
+              step="any"
               value={shares}
               aria-describedby="trade-limit"
               onInput={(e) => setShares((e.target as HTMLInputElement).value)}
@@ -100,20 +120,43 @@ function TradeDialog({ stock, onClose }: { stock: Stock; onClose: () => void }) 
           <button
             type="button"
             onClick={() => setShares(String(maxShares))}
-            disabled={maxShares === 0}
+            disabled={maxShares === 0 || isPast}
             class={`${btn.secondary} ${size.md} h-10`}
           >
             Max ({maxShares})
           </button>
         </div>
         <p id="trade-limit" class="-mt-3 text-xs text-ink-subtle">
-          {tradeType === "BUY"
+          {isPast
+            ? "The price is that day’s close."
+            : tradeType === "BUY"
             ? `Your cash covers up to ${maxShares} ${maxShares === 1 ? "share" : "shares"}.`
             : `You own ${ownedShares} ${ownedShares === 1 ? "share" : "shares"}.`}
         </p>
 
+        {!store.user.value && (
+          <div class="flex items-center justify-between gap-3">
+            <label for="trade-date" class="text-sm font-medium text-ink-soft">
+              Date
+            </label>
+            <input
+              id="trade-date"
+              type="date"
+              value={date}
+              max={today}
+              min={`${Number(today.slice(0, 4)) - 9}${today.slice(4)}`}
+              required
+              onInput={(e) => {
+                setDate((e.target as HTMLInputElement).value || today);
+                setErrorMsg("");
+              }}
+              class={`${input} h-9 w-40 [color-scheme:dark]`}
+            />
+          </div>
+        )}
+
         <dl class="space-y-2 rounded-lg border border-line bg-canvas px-4 py-3 text-sm">
-          <Row label={`Price (${currencyLabel})`} value={priceAvailable ? formatPrice(toDisplay(priceCad)) : "Waiting for quote"} />
+          <Row label={`Price (${currencyLabel})`} value={priceAvailable ? formatPrice(toDisplay(priceCad)) : isPast ? (past?.date === date ? "No price that day" : "Loading…") : "Waiting for quote"} />
           <Row label={`Estimated total (${currencyLabel})`} value={formatPrice(toDisplay(priceCad * numShares))} strong />
           <div class="border-t border-line pt-2" />
           <Row label="Cash available" value={formatPrice(toDisplay(cashCad))} />

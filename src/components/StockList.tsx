@@ -72,7 +72,7 @@ function PortfolioRow() {
         <span class="text-sm font-medium tabular-nums text-ink">{value === null ? "—" : formatPrice(inUsd ? value / store.usdToCad.value! : value)}</span>
       </span>
       <span class="flex w-full items-baseline justify-between gap-3 text-xs">
-        <span class="text-ink-muted">{store.isSample.value ? "Sample" : "Paper money"}</span>
+        <span class="text-ink-muted">{store.isSample.value ? "Sample" : "Yours"}</span>
         {values.length > 1 && <Change percent={(values[values.length - 1] / values[values.length - 2] - 1) * 100} />}
       </span>
     </button>

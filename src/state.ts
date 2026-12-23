@@ -2,15 +2,15 @@
 import { computed, effect, signal } from "@preact/signals";
 import type { User } from "@supabase/supabase-js";
 import { MAX_STOCKS } from "./constants";
-import { roundCents, settle, STARTING_CASH_CAD, tradeProblem, type Position, type Trade } from "./ledger";
+import type { Imported } from "./importTrades";
+import { adjustForSplits, roundCents, settle, STARTING_CASH_CAD, tradeProblem, type Trade } from "./ledger";
 import { isMarketOpen } from "./marketHours";
 import { buildSampleTrades, SAMPLE_SYMBOLS } from "./samplePortfolio";
 import { supabase } from "./services/supabase";
-import { fetchDailyCloses, fetchQuotes, type Listing, type Quote } from "./services/yahooFinance";
+import { fetchDailyCloses, fetchQuotes, searchListings, type Listing, type Quote, type StockSplit, type Timeframe } from "./services/yahooFinance";
 import { getStockExpectedCurrency, type Stock } from "./stocks";
 import { newStock, stockFromSymbol } from "./tickerDatabase";
 
-export type ViewMode = "chart" | "ai";
 type Toast = { message: string; undo?: () => void };
 
 const WATCHLIST_KEY = "marketpulse_watchlist_v3";
@@ -37,10 +37,26 @@ function write(key: string, value: unknown) {
 /** First-time visitors land on a working watchlist instead of an empty one. */
 export const STARTER_SYMBOLS = [...SAMPLE_SYMBOLS, "MSFT", "GOOGL"];
 
-type GuestAccount = { trades: Trade[]; isSample: boolean };
+type GuestAccount = { trades: Trade[]; isSample: boolean; startingCash?: number };
 
-/** The stock in the address bar, as in trackmarket.dev/#/NVDA. */
-const symbolInAddress = () => (typeof location === "undefined" ? null : (/^#\/([A-Z0-9.^-]{1,12})$/i.exec(location.hash)?.[1].toUpperCase() ?? null));
+export type DateRange = { from: string; to: string };
+
+/** The stock in the address bar, and the stretch of its chart if there is one: trackmarket.dev/#/NVDA/2026-10-14/2026-11-19 */
+function readAddress(): { symbol: string; range: DateRange | null } | null {
+  if (typeof location === "undefined") return null;
+  const match = /^#\/([A-Z0-9.^-]{1,12})(?:\/(\d{4}-\d\d-\d\d)\/(\d{4}-\d\d-\d\d))?$/i.exec(location.hash);
+  return match && { symbol: match[1].toUpperCase(), range: match[2] < match[3] ? { from: match[2], to: match[3] } : null };
+}
+
+export const linkTo = (symbol: string, range: DateRange) => `${location.origin}${location.pathname}#/${symbol}/${range.from}/${range.to}`;
+
+/** A stock from its symbol. One outside the built-in directory is looked up, as its sector decides how its moves split. */
+async function findStock(symbol: string): Promise<Stock> {
+  const known = stockFromSymbol(symbol);
+  if (known.sector) return known;
+  const listing = (await searchListings(symbol.replace(/\.US$/, "")))?.find((found) => found.symbol === symbol);
+  return listing ? newStock(listing) : known;
+}
 
 class StockStore {
   private savedStocks = read<Stock[]>(WATCHLIST_KEY);
@@ -50,7 +66,9 @@ class StockStore {
   stocks = signal<Stock[]>(Array.isArray(this.savedStocks) ? this.savedStocks : STARTER_SYMBOLS.map(stockFromSymbol));
   /** Nothing selected means the portfolio is open. */
   selectedSymbol = signal<string | null>(null);
-  viewMode = signal<ViewMode>("chart");
+  timeframe = signal<Timeframe>("1D");
+  /** A stretch of the chart that a link asked for */
+  linkedRange = signal<DateRange | null>(null);
   /** Phones show one thing at a time, so the list is a screen of its own there. */
   isListOpen = signal(false);
   searchQuery = signal("");
@@ -66,19 +84,25 @@ class StockStore {
   isAuthModalOpen = signal(false);
   isPasswordRecovery = signal(false);
   isTradeModalOpen = signal(false);
+  isImportOpen = signal(false);
   displayCurrency = signal<"CAD" | "USD">(this.savedUi?.displayCurrency ?? "CAD");
   toast = signal<Toast | null>(null);
 
-  trades = signal<Trade[]>(this.savedGuest?.trades ?? []);
+  /** As they were made, in the shares of the day */
+  private rawTrades = signal<Trade[]>(this.savedGuest?.trades ?? []);
+  splits = signal<Record<string, StockSplit[]>>({});
+  /** Restated in today's shares, so they line up with today's prices */
+  trades = computed(() => adjustForSplits(this.rawTrades.value, this.splits.value));
+  startingCash = signal(this.savedGuest?.startingCash ?? STARTING_CASH_CAD);
   isSample = signal(this.savedGuest?.isSample ?? false);
   /** true while there's no telling yet whether the portfolio is empty */
   isAccountLoading = signal(this.savedGuest === null);
   /** The sample is bought at real prices, so it can't be made without them */
   sampleFailed = signal(false);
-  /** The database keeps the balance of a signed-in account; everyone else's is worked out from their trades. */
-  private savedBalance = signal<{ cash: number; positions: Position[] } | null>(null);
-  private balance = computed(() => this.savedBalance.value ?? settle(this.trades.value));
-  cash = computed(() => this.balance.value.cash);
+  /** The database keeps the cash of a signed-in account; everyone else's is worked out from their trades. */
+  private accountCash = signal<number | null>(null);
+  private balance = computed(() => settle(this.trades.value, this.startingCash.value));
+  cash = computed(() => this.accountCash.value ?? this.balance.value.cash);
   positions = computed(() => this.balance.value.positions);
 
   selectedStock = computed(() => this.stocks.value.find((stock) => stock.symbol === this.selectedSymbol.value) ?? null);
@@ -123,24 +147,25 @@ class StockStore {
 
   open(symbol: string | null) {
     this.isListOpen.value = false;
-    this.viewMode.value = "chart";
     if (this.selectedSymbol.value === symbol) return;
     this.selectedSymbol.value = symbol;
-    if (symbol !== symbolInAddress()) history.pushState(null, "", symbol ? `#/${symbol}` : location.pathname + location.search);
+    if (symbol !== (readAddress()?.symbol ?? null)) history.pushState(null, "", symbol ? `#/${symbol}` : location.pathname + location.search);
   }
 
   private async openFromAddress() {
-    const symbol = symbolInAddress();
-    if (!symbol) {
+    const address = readAddress();
+    if (!address) {
       this.selectedSymbol.value = null;
       return;
     }
+    const { symbol, range } = address;
     if (!this.stocks.value.some((stock) => stock.symbol === symbol)) {
       // A shared link can name any stock, or none at all
-      const stock = stockFromSymbol(symbol);
-      if (!(await fetchQuotes([stock]))[symbol]) return this.showToast(`${symbol} wasn’t found.`);
+      const stock = await findStock(symbol);
+      if (!stock.sector) return this.showToast(`${symbol} isn’t a US or Canadian stock TrackMarket can find.`);
       this.addStock(stock);
     }
+    this.linkedRange.value = range;
     this.selectedSymbol.value = symbol;
   }
 
@@ -228,8 +253,13 @@ class StockStore {
 
   /** Everything owned stays on the watchlist, which is where its price comes from. */
   private listHoldings() {
-    const listed = new Set(this.stocks.value.map((stock) => stock.symbol));
-    const missing = this.positions.value.filter((position) => !listed.has(position.symbol)).map((position) => stockFromSymbol(position.symbol));
+    return this.listStocks(this.positions.value.map((position) => position.symbol));
+  }
+
+  private async listStocks(symbols: string[]) {
+    const isListed = (symbol: string) => this.stocks.value.some((stock) => stock.symbol === symbol);
+    const found = await Promise.all([...new Set(symbols)].filter((symbol) => !isListed(symbol)).map(findStock));
+    const missing = found.filter((stock) => !isListed(stock.symbol));
     if (missing.length === 0) return;
     this.stocks.value = [...this.stocks.value, ...missing];
     void this.syncNew(missing);
@@ -238,11 +268,10 @@ class StockStore {
   // --- The paper-trading account ---
 
   private async loadGuest() {
-    this.savedBalance.value = null;
+    this.accountCash.value = null;
     const saved = read<GuestAccount>(GUEST_KEY);
     if (saved) {
-      this.trades.value = saved.trades;
-      this.isSample.value = saved.isSample;
+      this.showGuest(saved);
       this.isAccountLoading.value = false;
       this.listHoldings();
     } else {
@@ -255,8 +284,7 @@ class StockStore {
     const trades = await buildSampleTrades();
     // Signed in while the sample was loading
     if (this.user.value) return;
-    this.trades.value = trades ?? [];
-    this.isSample.value = trades !== null;
+    this.showGuest({ trades: trades ?? [], isSample: trades !== null });
     this.sampleFailed.value = trades === null;
     this.isAccountLoading.value = false;
     if (trades) this.saveGuest();
@@ -264,14 +292,44 @@ class StockStore {
   }
 
   startFresh() {
-    this.trades.value = [];
-    this.isSample.value = false;
+    this.replaceGuest({ trades: [], isSample: false }, "Started an empty portfolio.");
+  }
+
+  async importTrades({ trades, startingCash }: Imported) {
+    // The starter list is only an example, so it makes way for the real thing
+    if (read<boolean>(STARTER_KEY)) {
+      const symbols = new Set(trades.map((trade) => trade.symbol));
+      this.stocks.value = this.stocks.value.filter((stock) => symbols.has(stock.symbol));
+      write(STARTER_KEY, false);
+    }
+    // Sold stocks need their sector too, to split what they did while they were held
+    await this.listStocks(trades.map((trade) => trade.symbol));
+    this.replaceGuest({ trades, isSample: false, startingCash }, `Imported ${trades.length} ${trades.length === 1 ? "trade" : "trades"}.`);
+  }
+
+  /** Swaps in another portfolio, with a way back to the one it replaces. */
+  private replaceGuest(next: GuestAccount, message: string) {
+    const before = this.guestAccount();
+    this.showGuest(next);
     this.sampleFailed.value = false;
     this.saveGuest();
+    this.showToast(message, before.trades.length > 0 ? () => {
+      this.showGuest(before);
+      this.saveGuest();
+      void this.listHoldings();
+    } : undefined);
+  }
+
+  private guestAccount = (): GuestAccount => ({ trades: this.rawTrades.value, isSample: this.isSample.value, startingCash: this.startingCash.value });
+
+  private showGuest({ trades, isSample, startingCash = STARTING_CASH_CAD }: GuestAccount) {
+    this.rawTrades.value = trades;
+    this.isSample.value = isSample;
+    this.startingCash.value = startingCash;
   }
 
   private saveGuest() {
-    write(GUEST_KEY, { trades: this.trades.value, isSample: this.isSample.value } satisfies GuestAccount);
+    write(GUEST_KEY, this.guestAccount());
   }
 
   private async loadAccount() {
@@ -284,23 +342,18 @@ class StockStore {
   private async loadAccountTrades() {
     const id = this.user.value?.id;
     if (!id) return;
-    const [profile, positions, transactions] = await Promise.all([
+    const [profile, transactions] = await Promise.all([
       supabase.from("profiles").select("cash_balance").eq("id", id).single(),
-      supabase.from("positions").select("symbol, quantity, average_cost").eq("user_id", id),
       supabase.from("transactions").select("*").eq("user_id", id).order("created_at", { ascending: true }),
     ]);
     if (this.user.value?.id !== id) return;
-    if (profile.error || positions.error || transactions.error) {
+    if (profile.error || transactions.error) {
       this.showToast("Your portfolio couldn’t be loaded. Refresh to try again.");
     }
     this.isSample.value = false;
-    this.trades.value = (transactions.data ?? []).map((row) => ({ ...row, quantity: Number(row.quantity), price: Number(row.price) }) as Trade);
-    this.savedBalance.value = {
-      cash: Number(profile.data?.cash_balance ?? STARTING_CASH_CAD),
-      positions: (positions.data ?? [])
-        .map((row) => ({ symbol: row.symbol, quantity: Number(row.quantity), average_cost: Number(row.average_cost) }))
-        .filter((position) => position.quantity > 0),
-    };
+    this.startingCash.value = STARTING_CASH_CAD;
+    this.rawTrades.value = (transactions.data ?? []).map((row) => ({ ...row, quantity: Number(row.quantity), price: Number(row.price) }) as Trade);
+    this.accountCash.value = Number(profile.data?.cash_balance ?? STARTING_CASH_CAD);
   }
 
   private async loadAccountWatchlist() {
@@ -316,7 +369,9 @@ class StockStore {
     if (unsaved.length > 0) await supabase.from("watchlists").insert(unsaved.map((symbol) => ({ user_id: id, symbol })));
 
     const known = new Map(this.stocks.value.map((stock) => [stock.symbol, stock]));
-    this.stocks.value = [...saved, ...unsaved].map((symbol) => known.get(symbol) ?? stockFromSymbol(symbol));
+    const stocks = await Promise.all([...saved, ...unsaved].map(async (symbol) => known.get(symbol) ?? findStock(symbol)));
+    if (this.user.value?.id !== id) return;
+    this.stocks.value = stocks;
     void this.syncNew(this.stocks.value);
   }
 
@@ -327,9 +382,9 @@ class StockStore {
     return this.usdToCad.value === null ? null : roundCents(stock.price * this.usdToCad.value);
   }
 
-  /** Buys or sells at the current price. Returns what went wrong, or null. */
-  async placeTrade(stock: Stock, trade_type: Trade["trade_type"], quantity: number): Promise<string | null> {
-    const price = this.priceInCad(stock);
+  /** Buys or sells now, or on a past day at the price given. Returns what went wrong, or null. */
+  async placeTrade(stock: Stock, trade_type: Trade["trade_type"], quantity: number, past?: { date: string; price: number; splits: StockSplit[] }): Promise<string | null> {
+    const price = past?.price ?? this.priceInCad(stock);
     if (price === null) return "There’s no price for this stock yet.";
     const order = { symbol: stock.symbol, trade_type, quantity, price };
 
@@ -339,9 +394,12 @@ class StockStore {
       if (error) return error.message;
       await this.loadAccountTrades();
     } else {
-      const problem = tradeProblem(this.trades.value, order);
+      const trade = { id: crypto.randomUUID(), created_at: past ? `${past.date}T20:00:00.000Z` : new Date().toISOString(), ...order };
+      const [adjusted] = adjustForSplits([trade], { [stock.symbol]: past?.splits ?? [] });
+      const problem = tradeProblem(this.trades.value, adjusted, this.startingCash.value);
       if (problem) return problem;
-      this.trades.value = [...this.trades.value, { id: crypto.randomUUID(), created_at: new Date().toISOString(), ...order }];
+      if (past) this.splits.value = { ...this.splits.value, [stock.symbol]: past.splits };
+      this.rawTrades.value = [...this.rawTrades.value, trade];
       this.saveGuest();
     }
     this.listHoldings();

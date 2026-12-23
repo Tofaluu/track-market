@@ -156,7 +156,7 @@ function AuthDialog() {
       ? "Enter your account email and we’ll send you a link to set a new password."
       : mode === "reset"
         ? "Enter a new password for your TrackMarket account."
-        : "Keep your portfolio and watchlist on every device. A new account starts with $100,000 CAD.";
+        : "Trade with $100,000 CAD on every device. The portfolio you have now stays in this browser.";
 
   return (
     <Dialog onClose={close} labelledBy="auth-title" width="max-w-sm">

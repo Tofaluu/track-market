@@ -6,7 +6,7 @@ import { getStockExpectedCurrency, type Currency } from "../stocks";
 export function formatYahooSymbol(symbol: string, sector?: string, currency?: string): string {
   const clean = symbol.trim().toUpperCase();
   if (clean.endsWith(".US")) return clean.slice(0, -3);
-  if (/\.(TO|V)$/.test(clean)) return clean;
+  if (/\.(TO|V|NE|CN)$/.test(clean)) return clean;
   return getStockExpectedCurrency(clean, sector, currency) === "CAD" ? `${clean}.TO` : clean;
 }
 
@@ -106,7 +106,7 @@ function ticksOf(result: any, isDaily: boolean): Tick[] {
   return ticks;
 }
 
-export type Timeframe = "1D" | "5D" | "1M" | "6M" | "1Y" | "5Y" | "ALL";
+export type Timeframe = "1D" | "5D" | "1M" | "6M" | "1Y" | "5Y";
 
 export type ChartPoint = { timestamp: number; dateStr: string; timeStr: string; price: number };
 
@@ -129,14 +129,13 @@ const CHART_QUERIES: Record<Timeframe, string> = {
   "6M": "range=6mo&interval=1d",
   "1Y": "range=1y&interval=1d",
   "5Y": "range=5y&interval=1wk",
-  ALL: "range=max&interval=1mo",
 };
 
 export async function fetchPriceChart(symbol: string, timeframe: Timeframe, sector?: string, currency?: string): Promise<PriceChart | null> {
   const result = await fetchChart(formatYahooSymbol(symbol, sector, currency), CHART_QUERIES[timeframe], 6000);
   if (!result) return null;
   const isIntraday = timeframe === "1D" || timeframe === "5D";
-  const hasYear = timeframe === "1Y" || timeframe === "5Y" || timeframe === "ALL";
+  const hasYear = timeframe === "1Y" || timeframe === "5Y";
 
   const points = ticksOf(result, !isIntraday).map(({ timestamp, price }) => {
     const date = new Date(timestamp * 1000);
@@ -167,23 +166,32 @@ export async function fetchPriceChart(symbol: string, timeframe: Timeframe, sect
   };
 }
 
-const dailyCache = new Map<string, { at: number; closes: Promise<DailyClose[]> }>();
+/** `ratio` shares for each one held before `date`: 10 for a 10-for-1 split. */
+export type StockSplit = { date: string; ratio: number };
+type DailyHistory = { closes: DailyClose[]; splits: StockSplit[] };
+
+const dailyCache = new Map<string, { at: number; history: Promise<DailyHistory> }>();
 const DAILY_CACHE_MS = 60_000;
 
 /** Daily closes by Yahoo symbol (so `RY.TO`, not `RY`), oldest first. The last one is the latest price. */
-export function fetchDailyCloses(yahooSymbol: string, range: "2y" | "10y"): Promise<DailyClose[]> {
+export const fetchDailyCloses = async (yahooSymbol: string, range: "2y" | "10y") => (await fetchDailyHistory(yahooSymbol, range)).closes;
+
+/** The same with stock splits. Yahoo has already restated the closes before each split in today's shares. */
+export function fetchDailyHistory(yahooSymbol: string, range: "2y" | "10y"): Promise<DailyHistory> {
   const key = `${yahooSymbol}:${range}`;
   const cached = dailyCache.get(key);
-  if (cached && Date.now() - cached.at < DAILY_CACHE_MS) return cached.closes;
+  if (cached && Date.now() - cached.at < DAILY_CACHE_MS) return cached.history;
 
-  const closes = fetchChart(yahooSymbol, `range=${range}&interval=1d`, 8000).then((result) => {
-    const byDay = new Map(result ? ticksOf(result, true).map((tick) => [tradingDay(tick.timestamp, result.meta.exchangeTimezoneName), tick.price]) : []);
+  const history = fetchChart(yahooSymbol, `range=${range}&interval=1d&events=split`, 8000).then((result) => {
+    const dayOf = (timestamp: number) => tradingDay(timestamp, result.meta.exchangeTimezoneName);
+    const byDay = new Map(result ? ticksOf(result, true).map((tick) => [dayOf(tick.timestamp), tick.price]) : []);
     // A failed download must not be remembered as "no history"
     if (byDay.size === 0) dailyCache.delete(key);
-    return [...byDay].map(([date, close]) => ({ date, close }));
+    const splits = Object.values<any>(result?.events?.splits ?? {}).map((split) => ({ date: dayOf(split.date), ratio: split.numerator / split.denominator }));
+    return { closes: [...byDay].map(([date, close]) => ({ date, close })), splits };
   });
-  dailyCache.set(key, { at: Date.now(), closes });
-  return closes;
+  dailyCache.set(key, { at: Date.now(), history });
+  return history;
 }
 
 export type Listing = { symbol: string; name: string; sector: string; exchange: string; currency: Currency };
@@ -192,7 +200,7 @@ const CANADIAN_EXCHANGES = new Set(["TOR", "VAN", "NEO", "CNQ"]);
 const US_EXCHANGES = new Set(["NYQ", "NMS", "NGM", "NCM", "PCX", "ASE", "BTS"]);
 
 /** The app writes the best known Toronto listings without ".TO", so a US stock with the same letters gets ".US". */
-function appSymbol(yahooSymbol: string, isCanadian: boolean): string {
+export function appSymbol(yahooSymbol: string, isCanadian: boolean): string {
   const base = yahooSymbol.replace(/\.TO$/, "");
   const readsAsCanadian = !base.includes(".") && getStockExpectedCurrency(base) === "CAD";
   if (isCanadian) return readsAsCanadian ? base : yahooSymbol;
@@ -201,8 +209,10 @@ function appSymbol(yahooSymbol: string, isCanadian: boolean): string {
 
 /** US and Canadian stocks and funds matching a name or symbol, or null when Yahoo can't be reached. */
 export async function searchListings(query: string): Promise<Listing[] | null> {
+  // Yahoo writes share classes with a dash: BRK-B
+  const asYahoo = query.trim().replace(/^([a-z]{1,4})\.([a-c])$/i, "$1-$2");
   const quotes = await fetchFirst<any[]>(
-    `/v1/finance/search?q=${encodeURIComponent(query)}&quotesCount=12&newsCount=0`,
+    `/v1/finance/search?q=${encodeURIComponent(asYahoo)}&quotesCount=12&newsCount=0`,
     5000,
     (body) => body?.quotes,
   );

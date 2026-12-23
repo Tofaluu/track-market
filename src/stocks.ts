@@ -24,6 +24,6 @@ export function getStockExpectedCurrency(symbol: string, sector?: string, explic
   if (explicitCurrency === "CAD" || explicitCurrency === "USD") return explicitCurrency;
   const clean = symbol.trim().toUpperCase();
   if (clean.endsWith(".US")) return "USD";
-  if (/\.(TO|V)$/.test(clean) || TORONTO_SYMBOLS.has(clean)) return "CAD";
+  if (/\.(TO|V|NE|CN)$/.test(clean) || TORONTO_SYMBOLS.has(clean)) return "CAD";
   return sector && /Canadian|TSX/.test(sector) ? "CAD" : "USD";
 }

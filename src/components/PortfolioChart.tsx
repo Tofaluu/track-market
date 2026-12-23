@@ -12,7 +12,8 @@ type PortfolioChartProps = {
 const HEIGHT = 200;
 const PADDING = { top: 12, right: 64, bottom: 24, left: 2 };
 
-export const dayLabel = (date: string, withYear = false) =>
+/** Leaves the year out when it's this one. */
+export const dayLabel = (date: string, withYear = date.slice(0, 4) !== String(new Date().getFullYear())) =>
   new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: withYear ? "numeric" : undefined, timeZone: "UTC" });
 
 export function PortfolioChart({ dates, values, yardstick, money }: PortfolioChartProps) {

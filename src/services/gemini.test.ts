@@ -27,14 +27,15 @@ it("leaves an answer without sources as it is", () => {
   expect(withCitations("Nothing found.", undefined)).toEqual({ text: "Nothing found.", sources: [] });
 });
 
-it("asks only about the company's own part of the week", () => {
+it("asks only about the company's own part of the move", () => {
   const prompt = buildPrompt(
     {
-      symbol: "NVDA", name: "NVIDIA", topic: "week",
-      week: {
-        split: { total: -0.05, market: -0.01, sector: -0.01, own: -0.03 }, from: "2026-12-15", to: "2026-12-22",
-        benchmarks: { market: { symbol: "SPY", name: "The US market" }, sector: { symbol: "SMH", name: "Chip stocks" } },
-      },
+      symbol: "NVDA",
+      name: "NVIDIA",
+      split: { total: -0.05, market: -0.01, sector: -0.01, own: -0.03 },
+      from: "2026-12-15",
+      to: "2026-12-22",
+      benchmarks: { market: { symbol: "SPY", name: "The US market" }, sector: { symbol: "SMH", name: "Chip stocks" } },
     },
     "Tuesday",
   );

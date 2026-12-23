@@ -12,7 +12,7 @@ export function StatusBar() {
             ? `Prices from Yahoo Finance, updated ${at.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`
             : "Getting prices…"}
       </span>
-      <span class="hidden shrink-0 sm:inline">Paper money only. Not financial advice.</span>
+      <span class="hidden shrink-0 sm:inline">Not financial advice.</span>
     </footer>
   );
 }

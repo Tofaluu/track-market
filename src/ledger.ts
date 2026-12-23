@@ -1,4 +1,4 @@
-// The paper-trading account: $100,000 CAD and a list of trades. Everything else is worked out from the trades.
+// The paper-trading account: some starting cash and a list of trades. Everything else is worked out from the trades.
 export const STARTING_CASH_CAD = 100_000;
 
 export type Trade = {
@@ -16,14 +16,22 @@ export type Position = { symbol: string; quantity: number; average_cost: number 
 
 export const roundCents = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
 
+const etDate = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" });
+export const dayOfTrade = (trade: Trade) => etDate.format(new Date(trade.created_at));
+
 /** Shares added (or, when sold, taken away). */
 export const signedShares = (trade: Trade) => (trade.trade_type === "BUY" ? trade.quantity : -trade.quantity);
 
-const inOrder = (trades: Trade[]) => [...trades].sort((a, b) => a.created_at.localeCompare(b.created_at));
+/** Oldest first. On the same moment buys come first, so a same-day round trip never looks like selling nothing. */
+export const inOrder = (trades: Trade[]) =>
+  [...trades].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.trade_type.localeCompare(b.trade_type));
+
+// Fractional shares leave dust behind when they're all sold
+const DUST = 1e-6;
 
 /** Cash and positions after every trade. */
-export function settle(trades: Trade[]): { cash: number; positions: Position[] } {
-  let cash = STARTING_CASH_CAD;
+export function settle(trades: Trade[], startingCash = STARTING_CASH_CAD): { cash: number; positions: Position[] } {
+  let cash = startingCash;
   const held = new Map<string, Position>();
   for (const trade of inOrder(trades)) {
     cash -= signedShares(trade) * trade.price;
@@ -32,20 +40,42 @@ export function settle(trades: Trade[]): { cash: number; positions: Position[] }
     // Selling leaves the average cost of the shares that remain unchanged
     const averageCost =
       trade.trade_type === "BUY" ? (before.quantity * before.average_cost + trade.quantity * trade.price) / quantity : before.average_cost;
-    if (quantity > 0) held.set(trade.symbol, { symbol: trade.symbol, quantity, average_cost: averageCost });
+    if (quantity > DUST) held.set(trade.symbol, { symbol: trade.symbol, quantity, average_cost: averageCost });
     else held.delete(trade.symbol);
   }
   return { cash: roundCents(cash), positions: [...held.values()] };
 }
 
+/** Restates trades in today's shares: 10 shares bought at $1,200 before a 10-for-1 split become 100 at $120. */
+export function adjustForSplits(trades: Trade[], splits: Record<string, { date: string; ratio: number }[]>): Trade[] {
+  return trades.map((trade) => {
+    const ratio = (splits[trade.symbol] ?? []).filter((split) => split.date > dayOfTrade(trade)).reduce((product, split) => product * split.ratio, 1);
+    return ratio === 1 ? trade : { ...trade, quantity: trade.quantity * ratio, price: trade.price / ratio };
+  });
+}
+
+/** The lowest the cash gets, which a trade placed in the past can push below zero long before today. */
+export function lowestCash(trades: Trade[], startingCash = STARTING_CASH_CAD): number {
+  let cash = startingCash;
+  return inOrder(trades).reduce((lowest, trade) => Math.min(lowest, (cash -= signedShares(trade) * trade.price)), startingCash);
+}
+
 /** Why a trade can't go through, or null when it can. */
-export function tradeProblem(trades: Trade[], trade: Pick<Trade, "symbol" | "trade_type" | "quantity" | "price">): string | null {
-  if (!Number.isInteger(trade.quantity) || trade.quantity <= 0) return "Enter a whole number of shares.";
+export function tradeProblem(trades: Trade[], trade: Trade, startingCash = STARTING_CASH_CAD): string | null {
+  if (!(trade.quantity > 0)) return "Enter how many shares.";
   if (!(trade.price > 0)) return "There’s no price for this stock yet.";
-  const { cash, positions } = settle(trades);
+  const isPast = trades.some((other) => other.created_at > trade.created_at);
   if (trade.trade_type === "BUY") {
-    return roundCents(trade.quantity * trade.price) > cash ? "That’s more than your cash covers." : null;
+    if (lowestCash([...trades, trade], startingCash) >= -0.005) return null;
+    return isPast ? "That’s more than your cash covered then, counting what you bought later." : "That’s more than your cash covers.";
   }
-  const owned = positions.find((position) => position.symbol === trade.symbol)?.quantity ?? 0;
-  return trade.quantity > owned ? "You can’t sell more shares than you own." : null;
+  let owned = 0;
+  let lowest = Infinity;
+  for (const other of inOrder([...trades, trade])) {
+    if (other.symbol !== trade.symbol) continue;
+    owned += signedShares(other);
+    if (other.created_at >= trade.created_at) lowest = Math.min(lowest, owned);
+  }
+  if (lowest >= -DUST) return null;
+  return isPast ? "You didn’t own that many shares then." : "You can’t sell more shares than you own.";
 }

@@ -1,7 +1,7 @@
 // Splits what a portfolio gained or lost, in dollars, into the market, sectors, the companies themselves, the
 // exchange rate and the timing of trades. The parts always add up to the change in the account's value.
 import type { DailyClose, DaySplit } from "./attribution";
-import { signedShares, type Trade } from "./ledger";
+import { dayOfTrade, signedShares, type Trade } from "./ledger";
 
 export type MoneyParts = {
   market: number;
@@ -19,6 +19,8 @@ export type HoldingDay = MoneyParts & {
   worth: number;
   /** The company's own part as a multiple of its usual size that day */
   strays: number;
+  /** How many dollars the own part swings on a usual day */
+  swing: number;
 };
 
 export type HoldingInput = {
@@ -39,9 +41,6 @@ export function addParts(all: MoneyParts[]): MoneyParts {
   return sum;
 }
 export const totalOf = (parts: MoneyParts) => PART_KEYS.reduce((sum, key) => sum + parts[key], 0);
-
-const etDate = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" });
-const dayOfTrade = (trade: Trade) => etDate.format(new Date(trade.created_at));
 
 /** Reads a series on any date, using the last value before it when that day has none. */
 export function lookup(series: DailyClose[]): (date: string) => number {
@@ -94,7 +93,7 @@ export function holdingHistory({ trades, closes, days, isUsd, isBroadFund }: Hol
 
   const openingValue = priceOn(dates[0]) * rateAt(dates[0]);
   const openingTiming = settleUpTo(dates[0], openingValue);
-  if (next > 0) history.push({ ...NO_PARTS, timing: openingTiming, date: dates[0], worth: shares * openingValue, strays: 0 });
+  if (next > 0) history.push({ ...NO_PARTS, timing: openingTiming, date: dates[0], worth: shares * openingValue, strays: 0, swing: 0 });
 
   for (const step of steps) {
     if (next === 0 && orders[0].day > step.date && step.date !== lastDate) continue;
@@ -114,6 +113,7 @@ export function holdingHistory({ trades, closes, days, isUsd, isBroadFund }: Hol
       date: step.date,
       worth: shares * priceAfter * rateAfter,
       strays: held > 0 && !isBroadFund ? Math.abs(step.own) / step.usual : 0,
+      swing: isBroadFund || !Number.isFinite(step.usual) ? 0 : base * step.usual,
     });
   }
   return history;
@@ -133,4 +133,18 @@ export function sameMoneyIn(fund: DailyClose[], trades: Trade[], dates: string[]
     }
     return units * priceOn(date) - paid;
   });
+}
+
+/**
+ * How often plain chance would move these companies' own parts at least this far, from 0 to 1, or null when there's
+ * too little to judge. It treats every day and company as separate coin flips the size of its usual swing.
+ */
+export function chanceOf(days: HoldingDay[]): number | null {
+  const spread = Math.sqrt(days.reduce((sum, day) => sum + day.swing ** 2, 0));
+  if (spread === 0) return null;
+  const z = Math.abs(days.reduce((sum, day) => sum + (day.swing > 0 ? day.own : 0), 0)) / spread;
+  // Zelen and Severo's approximation of the normal curve's tail
+  const t = 1 / (1 + 0.2316419 * z);
+  const tail = t * (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
+  return Math.min(1, 2 * tail * (Math.exp((-z * z) / 2) / Math.sqrt(2 * Math.PI)));
 }

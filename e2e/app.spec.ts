@@ -1,12 +1,23 @@
-import type { Locator } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { expect, openApp, test } from "./market";
 
 const dollars = (text: string) => Number(text.replace("−", "-").replace(/[^\d.-]/g, ""));
 const partsIn = async (section: Locator) => (await section.locator("dl dd:last-child").allInnerTexts()).map(dollars);
 
+/** Drags across the price chart, from one fraction of its width to another. */
+async function drag(page: Page, from: number, to: number) {
+  const box = (await page.getByRole("group", { name: /price chart/ }).boundingBox())!;
+  await page.mouse.move(box.x + box.width * from, box.y + 100);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * to, box.y + 100, { steps: 4 });
+  await page.mouse.up();
+}
+
 test("a first visit explains the sample portfolio without signing in", async ({ page }) => {
   await openApp(page);
   await expect(page.getByText("This is a sample portfolio")).toBeVisible();
+  await expect(page.getByText(/Chance alone would move them that far/)).toBeVisible();
+  await page.getByRole("button", { name: "Latest day" }).click();
   const why = page.getByRole("region", { name: "Why it moved" });
   await expect(why).toContainText(/Down \$[\d,.]+ \([\d.]+%\) today, mostly your companies themselves/);
 
@@ -22,8 +33,8 @@ test("a first visit explains the sample portfolio without signing in", async ({ 
 
 test("someone can start their own portfolio, buy, sell and come back to it", async ({ page }) => {
   await openApp(page);
-  await page.getByRole("button", { name: "Start my own" }).click();
-  await expect(page.getByRole("heading", { name: "You have $100,000 to practise with" })).toBeVisible();
+  await page.getByRole("button", { name: "Start empty" }).click();
+  await expect(page.getByRole("heading", { name: "See what your picks are really doing" })).toBeVisible();
 
   await page.getByRole("button", { name: /^NVDA/ }).click();
   await page.getByRole("button", { name: "Trade", exact: true }).click();
@@ -75,12 +86,7 @@ test("dragging across the chart explains just that stretch", async ({ page }) =>
   await page.getByRole("button", { name: "6M", exact: true }).click();
   await expect(why).toContainText("over the past 6 months");
 
-  const chart = page.getByRole("group", { name: /price chart/ });
-  const box = (await chart.boundingBox())!;
-  await page.mouse.move(box.x + box.width * 0.3, box.y + 100);
-  await page.mouse.down();
-  await page.mouse.move(box.x + box.width * 0.5, box.y + 100, { steps: 4 });
-  await page.mouse.up();
+  await drag(page, 0.3, 0.5);
   await expect(why).toContainText(/from \w+ \d+, 2026 to \w+ \d+, 2026/);
   await expect(why.getByRole("link", { name: /Find the news/ })).toBeVisible();
   await page.getByRole("button", { name: "Back to live" }).click();
@@ -95,11 +101,92 @@ test("the browser's Back button returns to the portfolio", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Sample portfolio" })).toBeVisible();
 });
 
-test("research shows an example until there's a key", async ({ page }) => {
+test("switching stock with a stretch selected starts clean", async ({ page }) => {
   await openApp(page, "/#/NVDA");
-  await page.getByRole("button", { name: "Research" }).click();
-  await expect(page.getByRole("heading", { name: "ExxonMobil: how it makes money" })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Sources" }).getByRole("link")).not.toHaveCount(0);
+  await page.getByRole("button", { name: "6M", exact: true }).click();
+  const why = page.getByRole("region", { name: "Why it moved" });
+  await expect(why).toContainText("over the past 6 months");
+  await drag(page, 0.3, 0.5);
+  await expect(why).toContainText(/from \w+ \d+, 2026 to/);
+  await page.getByRole("button", { name: /^AAPL/ }).click();
+  await expect(page.getByRole("heading", { name: "Apple" })).toBeVisible();
+  await expect(why).toContainText("over the past 6 months, ");
+  await expect(why).toContainText("Apple itself");
+  await expect(page.getByRole("button", { name: "Back to live" })).toHaveCount(0);
+});
+
+test("a copied link opens on the same explanation", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await openApp(page, "/#/NVDA");
+  await page.getByRole("button", { name: "6M", exact: true }).click();
+  const headline = page.getByRole("region", { name: "Why it moved" }).locator("strong").first();
+  await expect(headline).toContainText("over the past 6 months");
+  await drag(page, 0.3, 0.5);
+  await expect(headline).toContainText("from");
+  const said = await headline.innerText();
+  await page.getByRole("button", { name: "Copy link" }).click();
+  await expect(page.getByText("Link copied")).toBeVisible();
+  const link = await page.evaluate(() => navigator.clipboard.readText());
+  expect(link).toMatch(/#\/NVDA\/2026-\d\d-\d\d\/2026-\d\d-\d\d$/);
+  await page.goto("about:blank");
+  await page.goto(link);
+  await expect(headline).toHaveText(said);
+});
+
+test("a broker's file becomes a portfolio, and the sample can be brought back", async ({ page }) => {
+  await openApp(page);
+  await page.getByRole("button", { name: "Import my trades" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Trades as CSV").fill("Date,Symbol,Action,Quantity,Price,Currency\n2026-03-04,NVDA,Buy,10,100,USD\n2026-09-02,KO,Buy,2.5,80,USD\n2026-09-03,KO,Dividend,,,USD\n2026-10-01,XYZ,Sell,5,10,USD");
+  await dialog.getByRole("button", { name: "Read trades" }).click();
+  await expect(dialog).toContainText("Found 2 trades in 2 stocks.");
+  await expect(dialog).toContainText("XYZ (sold more than the file shows being bought)");
+  await dialog.getByRole("button", { name: "Import", exact: true }).click();
+
+  const holdings = page.getByRole("region", { name: "Holdings" });
+  await expect(holdings.getByRole("row", { name: /NVDA/ })).toContainText("$1,680.00");
+  await expect(holdings.getByRole("row", { name: /KO/ })).toContainText("2.5 shares");
+  await expect(holdings.getByRole("row", { name: /Cash/ })).toContainText("$0.00");
+  await page.getByRole("button", { name: "Since start" }).click();
+  await expect(page.getByText(/Chance alone would move them that far/)).toBeVisible();
+
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(page.getByText("This is a sample portfolio")).toBeVisible();
+});
+
+test("a purchase can be dated in the past, at that day's price", async ({ page }) => {
+  await openApp(page);
+  await page.getByRole("button", { name: "Start empty" }).click();
+  await page.getByRole("button", { name: /^MSFT/ }).click();
+  await page.getByRole("button", { name: "Trade", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Date").fill("2026-06-10");
+  await expect(dialog).toContainText("The price is that day’s close.");
+  await dialog.getByRole("button", { name: "Buy 1 MSFT" }).click();
+  await page.getByRole("button", { name: /^Portfolio/ }).click();
+  await page.getByRole("button", { name: "Since start" }).click();
+  await expect(page.getByRole("region", { name: "Why it moved" })).toContainText("since Jun 10");
+});
+
+test("Gemini is asked only about the days on screen, and its links are checked", async ({ page }) => {
+  await openApp(page, "/#/NVDA");
+  await page.getByRole("button", { name: "Ask Gemini what happened" }).click();
+  await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+  await page.getByLabel("Gemini API key").fill("made-up-key");
+  await page.getByRole("button", { name: "Save" }).click();
+  let prompt = "";
+  await page.route("https://generativelanguage.googleapis.com/**", (route) => {
+    prompt = route.request().postDataJSON().contents[0].parts[0].text;
+    const text = "A warning on sales. [bad](javascript:alert(1)) <img src=x onerror=alert(1)>";
+    const grounding = { groundingChunks: [{ web: { uri: "https://example.com/a", title: "example.com" } }], groundingSupports: [{ segment: { endIndex: 19 }, groundingChunkIndices: [0] }] };
+    return route.fulfill({ json: { candidates: [{ content: { parts: [{ text }] }, groundingMetadata: grounding }] } });
+  });
+  await page.getByRole("button", { name: "Ask Gemini what happened" }).click();
+  const why = page.getByRole("region", { name: "Why it moved" });
+  await expect(why).toContainText("A warning on sales.");
+  await expect(why.getByRole("link", { name: "1", exact: true })).toHaveAttribute("href", "https://example.com/a");
+  await expect(why.locator("a[href^=javascript], img")).toHaveCount(0);
+  expect(prompt).toContain("From the close on 2026-12-21 to the close on 2026-12-22, NVIDIA's stock moved −20.0%");
 });
 
 test("says so when prices can't be reached, instead of showing made-up ones", async ({ page }) => {

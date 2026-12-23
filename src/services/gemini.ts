@@ -1,4 +1,4 @@
-// Research answers from Gemini, written from a live Google Search and returned with the pages they came from.
+// The news behind a move, from Gemini: written from a live Google Search and returned with the pages they came from.
 import type { Split } from "../attribution";
 import type { Benchmarks } from "../benchmarks";
 import { formatPart } from "../explainMove";
@@ -61,7 +61,7 @@ export function withCitations(text: string, grounding: any): Answer {
   return { text: marked + decoder.decode(bytes.slice(from)), sources };
 }
 
-async function ask(prompt: string, thinkingLevel: "low" | "medium"): Promise<Answer> {
+async function ask(prompt: string): Promise<Answer> {
   const key = getGeminiApiKey();
   if (!key) throw new Error("Add a Gemini API key in Settings first.");
   let problem = "Gemini didn’t answer. Try again in a moment.";
@@ -72,7 +72,8 @@ async function ask(prompt: string, thinkingLevel: "low" | "medium"): Promise<Ans
       body: JSON.stringify({
         contents: [{ parts: [{ text: prompt }] }],
         tools: [{ google_search: {} }],
-        generationConfig: { thinkingConfig: { thinkingLevel } },
+        // Tying news to a price move takes care: "low" was three times faster, but it stretched weak stories to fit
+        generationConfig: { thinkingConfig: { thinkingLevel: "medium" } },
       }),
     });
     const body = await response.json().catch(() => null);
@@ -89,45 +90,21 @@ async function ask(prompt: string, thinkingLevel: "low" | "medium"): Promise<Ans
   throw new Error(problem);
 }
 
-export type Topic = "week" | "business" | "risks" | "question";
+/** A stretch of days to explain, from the close on `from` to the close on `to`. */
+export type MoveRequest = { symbol: string; name: string; split: Split; from: string; to: string; benchmarks: Benchmarks };
 
-export type ResearchRequest = {
-  symbol: string;
-  name: string;
-  topic: Topic;
-  question?: string;
-  /** How the past week's move splits, so the answer explains the part that needs explaining */
-  week?: { split: Split; from: string; to: string; benchmarks: Benchmarks };
-};
-
-function weekPrompt({ name, week }: ResearchRequest): string {
-  if (!week) return `What news moved ${name}'s stock over the past week?`;
-  const { split, from, to, benchmarks } = week;
+export function buildPrompt({ symbol, name, split, from, to, benchmarks }: MoveRequest, today: string): string {
   const sector = benchmarks.sector ? `, ${benchmarks.sector.name.toLowerCase()} explain ${formatPart(split.sector)}` : "";
-  return `From the close on ${from} to the close on ${to}, ${name}'s stock moved ${formatPart(split.total)}. A regression on the past year of prices says the market explains ${formatPart(split.market)}${sector}, and the company itself ${formatPart(split.own)}. These figures are exact, and the reader has them on screen: don't repeat or explain them, and quote no other price figures.
-Explain the company's own part. Name the dated events between ${from} and ${to} that plausibly caused it, most important first. If you find nothing that would explain it, say so plainly; do not stretch old or general news to fit.`;
-}
-
-export function buildPrompt(request: ResearchRequest, today: string): string {
-  const { name, symbol, topic, question } = request;
-  const task = {
-    week: weekPrompt(request),
-    business: `Explain what ${name} does and how it makes money: its main lines of business with their rough share of revenue in the latest reported quarter or year, who its main competitors are, and what has changed for it in the past year.`,
-    risks: `What are the three or four most serious risks to ${name} over the next year or two? For each, give the specific evidence for it, and what a reader could watch to see it happening.`,
-    question: `Answer this question about ${name}: ${question}`,
-  }[topic];
-
   return `Today is ${today}. You are helping someone who is learning to invest understand ${name} (${symbol}).
 
-${task}
+From the close on ${from} to the close on ${to}, ${name}'s stock moved ${formatPart(split.total)}. A regression on the past year of prices says the market explains ${formatPart(split.market)}${sector}, and the company itself ${formatPart(split.own)}. These figures are exact, and the reader has them on screen: don't repeat or explain them, and quote no other price figures.
+Explain the company's own part. Name the dated events between ${from} and ${to} that plausibly caused it, most important first. If you find nothing that would explain it, say so plainly; do not stretch old or general news to fit.
 
 Search the web first, and rely only on what you find. Prefer company filings and established news outlets.
-Write under 220 words in plain English, explaining any finance term you can't avoid. Start with the answer in one or two sentences. Then use short bullet points with a bold lead-in where they help. Give dates for events and periods for figures. Say when something is uncertain or disputed.
+Write under 150 words in plain English, explaining any finance term you can't avoid. Start with the answer in one or two sentences. Then use short bullet points with a bold lead-in where they help. Give dates for events and periods for figures. Say when something is uncertain or disputed.
 Do not recommend buying, selling or holding, and do not predict the price. No headings, introduction or closing summary.`;
 }
 
-export function research(request: ResearchRequest): Promise<Answer> {
-  const today = new Date().toLocaleDateString("en-US", { dateStyle: "full", timeZone: "America/New_York" });
-  // Tying news to a price move takes care: thinking less was three times faster, but it stretched weak stories to fit
-  return ask(buildPrompt(request, today), request.topic === "week" ? "medium" : "low");
+export function research(request: MoveRequest): Promise<Answer> {
+  return ask(buildPrompt(request, new Date().toLocaleDateString("en-US", { dateStyle: "full", timeZone: "America/New_York" })));
 }

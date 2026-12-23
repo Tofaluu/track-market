@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { splitDays, type DailyClose } from "./attribution";
-import { settle, STARTING_CASH_CAD, tradeProblem, type Trade } from "./ledger";
-import { addParts, holdingHistory, sameMoneyIn, totalOf } from "./portfolioMove";
+import { adjustForSplits, settle, STARTING_CASH_CAD, tradeProblem, type Trade } from "./ledger";
+import { addParts, chanceOf, holdingHistory, NO_PARTS, sameMoneyIn, totalOf } from "./portfolioMove";
 
 function wander(seed: number, start: number, size: number, days = 300): DailyClose[] {
   let state = seed;
@@ -85,11 +85,41 @@ describe("ledger", () => {
   });
 
   it("refuses what the account can't cover", () => {
-    const ask = (trade_type: Trade["trade_type"], quantity: number, price = 1000) => tradeProblem([], { symbol: "KO", trade_type, quantity, price });
+    const ask = (trade_type: Trade["trade_type"], quantity: number, price = 1000) => tradeProblem([], trade("2026-12-01", "KO", trade_type, quantity, price));
     expect(ask("BUY", 100)).toBeNull();
     expect(ask("BUY", 101)).toContain("cash");
     expect(ask("SELL", 1)).toContain("more shares");
-    expect(ask("BUY", 1.5)).toContain("whole number");
+    expect(ask("BUY", 0)).toContain("how many");
     expect(ask("BUY", 1, 0)).toContain("no price");
+  });
+
+  it("checks a trade placed in the past against everything that came after it", () => {
+    const later = [trade("2026-06-01", "KO", "BUY", 90, 1000), trade("2026-07-01", "KO", "SELL", 90, 1000)];
+    expect(tradeProblem(later, trade("2026-03-01", "RY", "BUY", 11, 1000))).toContain("bought later");
+    expect(tradeProblem(later, trade("2026-08-01", "RY", "BUY", 100, 1000))).toBeNull();
+    expect(tradeProblem(later, trade("2026-06-15", "KO", "SELL", 1, 1000))).toContain("then");
+  });
+
+  it("turns shares bought before a split into today's shares", () => {
+    const [before, after] = adjustForSplits([trade("2024-06-03", "NVDA", "BUY", 40, 1500), trade("2024-06-10", "NVDA", "BUY", 5, 160)], {
+      NVDA: [{ date: "2024-06-10", ratio: 10 }],
+    });
+    expect(before).toMatchObject({ quantity: 400, price: 150 });
+    expect(after).toMatchObject({ quantity: 5, price: 160 });
+  });
+});
+
+describe("chanceOf", () => {
+  const day = (own: number, swing: number) => ({ ...NO_PARTS, own, swing, date: "", worth: 0, strays: 0 });
+
+  it("matches the normal curve", () => {
+    expect(chanceOf([day(1.96, 1)])).toBeCloseTo(0.05, 3);
+    expect(chanceOf([day(0, 1)])).toBeCloseTo(1, 6);
+    // Four days of the same size add up to twice the spread, not four times
+    expect(chanceOf([day(1, 1), day(1, 1), day(1, 1), day(0.92, 1)])).toBeCloseTo(0.05, 3);
+  });
+
+  it("doesn't judge what it has no usual size for", () => {
+    expect(chanceOf([day(50, 0)])).toBeNull();
   });
 });

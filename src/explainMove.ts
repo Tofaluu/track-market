@@ -1,5 +1,5 @@
 // Puts a split move into a sentence or two.
-import type { Split } from "./attribution";
+import type { Split, Stretch } from "./attribution";
 import type { Benchmarks } from "./benchmarks";
 import { totalOf, type MoneyParts } from "./portfolioMove";
 
@@ -43,6 +43,15 @@ export function explainMove(split: Explained, company: string, benchmarks: Bench
         : `${ownPart} is within its normal range.`;
 
   return { headline: cause ? `${headline}, ${cause}.` : `${headline}.`, detail };
+}
+
+/** What the market itself did beside the stock's share of it, since one stock can swing twice as hard as the other. */
+export function describeFollowing(split: Stretch, company: string, benchmarks: Benchmarks): string {
+  const { marketMove, market } = split;
+  const itself = `${benchmarks.market.name} itself ${Math.abs(marketMove) < 0.0005 ? "was flat" : `${marketMove > 0 ? "rose" : "fell"} ${Math.abs(marketMove * 100).toFixed(1)}%`}`;
+  const times = market / marketMove;
+  if (Math.abs(marketMove) < 0.003 || times < 0) return `${itself}.`;
+  return `${itself}. ${company} usually moves ${times > 0.9 && times < 1.1 ? "about as much" : `about ${times.toFixed(1)} times as much`}.`;
 }
 
 /** The same for a whole portfolio, in dollars. `money` writes an amount without its sign. */

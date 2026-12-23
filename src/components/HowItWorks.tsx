@@ -1,4 +1,4 @@
-export function HowItWorks() {
+export function HowItWorks({ showsLuck = false }: { showsLuck?: boolean }) {
   return (
     <details class="mt-3 text-xs text-ink-muted">
       <summary class="w-fit text-ink-subtle hover:text-ink">How is this worked out?</summary>
@@ -14,6 +14,12 @@ export function HowItWorks() {
             The method and how well it holds up
           </a>
         </p>
+        {showsLuck && (
+          <p>
+            <strong class="font-medium text-ink-soft">Chance</strong> compares what your companies added with how much they usually swing on their own. It
+            treats every day as a fresh coin flip, which is roughly but not exactly true.
+          </p>
+        )}
       </div>
     </details>
   );

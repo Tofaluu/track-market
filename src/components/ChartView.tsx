@@ -1,11 +1,12 @@
 // Price chart: explains the stretch on screen, or any part of it that's selected.
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { companyName, formatPercentChange, formatPrice, formatSignedChange, formatVolume } from "../format";
-import { standoutDays, type DaySplit } from "../attribution";
+import { addUp, standoutDays, type DaySplit } from "../attribution";
 import { fetchPriceChart, formatYahooSymbol, tradingDay, type ChartPoint, type PriceChart, type Timeframe } from "../services/yahooFinance";
-import { store } from "../state";
+import { linkTo, store } from "../state";
 import type { Stock } from "../stocks";
 import { btn, label, segment, segmented, size } from "./ui";
+import { AskWhy } from "./AskWhy";
 import { Headlines } from "./Headlines";
 import { useMoveSplit } from "./useMoveSplit";
 import { usePriceTick } from "./usePriceTick";
@@ -18,11 +19,12 @@ const TIMEFRAMES: { value: Timeframe; long: string; when: string }[] = [
   { value: "6M", long: "the past 6 months", when: "over the past 6 months" },
   { value: "1Y", long: "the past year", when: "over the past year" },
   { value: "5Y", long: "the past 5 years", when: "over the past 5 years" },
-  { value: "ALL", long: "all time", when: "since it listed" },
 ];
 
-/** Timeframes whose points are whole days or weeks, so any stretch of them can be explained */
-const EXPLAINABLE: Timeframe[] = ["1M", "6M", "1Y", "5Y"];
+/** Timeframes whose points are whole days, so any stretch of them can be explained */
+const EXPLAINABLE: Timeframe[] = ["1M", "6M", "1Y"];
+/** Past this many trading days there's too much news to ask about at once */
+const ASKABLE_DAYS = 65;
 const DRAG_START_PX = 6;
 
 /** Point indexes on the chart; the same number twice is a single point. */
@@ -46,12 +48,12 @@ type ChartViewProps = {
 };
 
 export function ChartView({ stock }: ChartViewProps) {
-  const [timeframe, setTimeframe] = useState<Timeframe>("1D");
+  const timeframe = store.timeframe.value;
   const [chartData, setChartData] = useState<PriceChart | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [hasError, setHasError] = useState(false);
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
-  const [selection, setSelection] = useState<Selection | null>(null);
+  const [picked, setSelection] = useState<Selection | null>(null);
   const dragRef = useRef<{ index: number; x: number } | null>(null);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -78,6 +80,8 @@ export function ChartView({ stock }: ChartViewProps) {
   const [loadedFor, setLoadedFor] = useState("");
   const requestRef = useRef(0);
   const isStale = loadedFor !== chartKey;
+  // A selection points into the chart it was made on, never the next one
+  const selection = isStale ? null : picked;
 
   const loadChartData = async (tf: Timeframe) => {
     const request = ++requestRef.current;
@@ -118,14 +122,28 @@ export function ChartView({ stock }: ChartViewProps) {
   }, [stock.price, timeframe]);
 
   const points = isStale ? [] : chartData?.points || [];
-  const baselinePrice = useMemo(() => {
-    if (!chartData) return stock.price;
-    // "All time" starts at the first price there is; everything else is measured from the close before it
-    return timeframe === "ALL" ? (points[0]?.price ?? stock.price) : chartData.startingClose;
-  }, [chartData, timeframe, points, stock.price]);
+  const baselinePrice = chartData?.startingClose ?? stock.price;
+
+  // A shared link names a stretch of days: find a timeframe that holds it, then select it
+  const linked = store.linkedRange.value;
+  useEffect(() => {
+    if (!linked) return;
+    const age = (Date.now() - Date.parse(linked.from)) / 86_400_000;
+    const needed: Timeframe = age < 28 ? "1M" : age < 178 ? "6M" : "1Y";
+    if (age > 362) {
+      store.linkedRange.value = null;
+      store.showToast("That link is from more than a year ago, which is as far back as moves are split.");
+    } else if (timeframe !== needed) {
+      store.timeframe.value = needed;
+    } else if (points.length > 0) {
+      const at = (date: string) => points.reduce((found, point, i) => (dayOf(point) <= date ? i : found), 0);
+      if (at(linked.from) < at(linked.to)) setSelection({ from: at(linked.from), to: at(linked.to) });
+      store.linkedRange.value = null;
+    }
+  }, [linked, timeframe, loadedFor, stock.symbol]);
 
   // How the stretch on screen, or the part of it that's selected, splits into market, sector and company
-  const split = useMoveSplit(stock, timeframe === "5Y" ? "10y" : "2y");
+  const split = useMoveSplit(stock);
   const canExplain = EXPLAINABLE.includes(timeframe);
   const daysBetween = (first: number, last: number): DaySplit[] => {
     if (split.status !== "ready" || points.length === 0) return [];
@@ -134,7 +152,7 @@ export function ChartView({ stock }: ChartViewProps) {
     return split.days.filter((day) => day.date >= start && (!end || day.date < end));
   };
   const shownDays = useMemo(
-    () => (timeframe === "1D" && split.status === "ready" ? split.days.slice(-1) : timeframe === "ALL" ? [] : daysBetween(0, points.length - 1)),
+    () => (timeframe === "1D" && split.status === "ready" ? split.days.slice(-1) : timeframe === "5Y" ? [] : daysBetween(0, points.length - 1)),
     [split, points, timeframe],
   );
   const explainedDays = useMemo(() => {
@@ -270,8 +288,7 @@ export function ChartView({ stock }: ChartViewProps) {
 
   const onPointerDown = (e: PointerEvent) => {
     if (!containerRef.current || points.length === 0 || e.button !== 0) return;
-    // A finger dragging along the chart reads prices; only a mouse has a spare gesture for picking a stretch
-    if (e.pointerType === "mouse" && canExplain) dragRef.current = { index: indexAtClientX(e.clientX), x: e.clientX };
+    if (canExplain) dragRef.current = { index: indexAtClientX(e.clientX), x: e.clientX };
   };
 
   const onPointerMove = (e: PointerEvent) => {
@@ -336,15 +353,23 @@ export function ChartView({ stock }: ChartViewProps) {
   const { long: timeframeLong, when: timeframeWhen } = TIMEFRAMES.find((t) => t.value === timeframe)!;
   const lastDay = explainedDays[explainedDays.length - 1]?.date;
   const isToday = lastDay === tradingDay(Date.now() / 1000);
+  // A company needs a year of trading behind it before a day can be split, so a new one's split can start partway along
+  const isPartial = canExplain && !selection && explainedDays.length > 0 && explainedDays[0].from > dayOf(points[0]);
   const when = isRange
     ? `from ${shortDate(dayOf(points[selection.from]))} to ${shortDate(dayOf(points[selection.to]))}`
-    : selection && timeframe !== "1D" && lastDay
-      ? explainedDays.length > 1
-        ? `in the week of ${shortDate(explainedDays[0].date)}`
-        : `on ${shortDate(lastDay)}`
-      : timeframe === "1D" && lastDay && !isToday
-        ? `on ${shortDate(lastDay)}`
+    : lastDay && ((selection && timeframe !== "1D") || (timeframe === "1D" && !isToday))
+      ? `on ${shortDate(lastDay)}`
+      : isPartial
+        ? `since ${shortDate(explainedDays[0].from)}`
         : timeframeWhen;
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(linkTo(stock.symbol, { from: explainedDays[0].from, to: lastDay }));
+      store.showToast("Link copied. It opens on this explanation.");
+    } catch {
+      store.showToast("The link couldn’t be copied.");
+    }
+  };
   const changeFor = (price: number) => ({
     abs: price - baselinePrice,
     pct: baselinePrice > 0 ? ((price - baselinePrice) / baselinePrice) * 100 : 0,
@@ -363,7 +388,6 @@ export function ChartView({ stock }: ChartViewProps) {
       "Day range",
       chartData?.dayLow && chartData?.dayHigh ? `${formatPrice(chartData.dayLow)} – ${formatPrice(chartData.dayHigh)}` : "—",
     ],
-    [`${timeframe} range`, minPrice > 0 ? `${formatPrice(minPrice)} – ${formatPrice(maxPrice)}` : "—"],
     [
       "52-week range",
       chartData?.fiftyTwoWeekLow && chartData?.fiftyTwoWeekHigh
@@ -419,7 +443,7 @@ export function ChartView({ stock }: ChartViewProps) {
                 type="button"
                 aria-pressed={timeframe === tf.value}
                 onClick={() => {
-                  setTimeframe(tf.value);
+                  store.timeframe.value = tf.value;
                   setSelection(null);
                 }}
                 class={`${segment(timeframe === tf.value)} h-7 tabular-nums max-sm:flex-1`}
@@ -437,8 +461,17 @@ export function ChartView({ stock }: ChartViewProps) {
           benchmarks={split.benchmarks}
           when={when}
           newsLink={selection ? newsLink(companyName(stock.name), explainedDays[0].date, lastDay) : undefined}
-        />
+          onCopyLink={timeframe === "5D" ? undefined : () => void copyLink()}
+        >
+          {explainedDays.length <= ASKABLE_DAYS && (
+            <AskWhy request={{ symbol: stock.symbol, name: companyName(stock.name), split: addUp(explainedDays), from: explainedDays[0].from, to: lastDay, benchmarks: split.benchmarks }} />
+          )}
+        </WhyItMoved>
       )}
+      {split.status === "too-new" && canExplain && (
+        <p class="shrink-0 pb-4 text-sm text-ink-muted">{companyName(stock.name)} hasn’t traded for a year yet, so its moves can’t be split.</p>
+      )}
+      {timeframe === "5Y" && <p class="shrink-0 pb-4 text-sm text-ink-muted">Moves are split for the past year. Pick 1Y or shorter to see why it moved.</p>}
       {!selection && timeframe === "1D" && (
         <div class="shrink-0 pb-4 empty:hidden">
           <Headlines yahooSymbol={formatYahooSymbol(stock.symbol, stock.sector, stock.currency)} company={companyName(stock.name)} />
@@ -459,7 +492,10 @@ export function ChartView({ stock }: ChartViewProps) {
           setHoveredIndex(null);
           dragRef.current = null;
         }}
-        onPointerCancel={() => setHoveredIndex(null)}
+        onPointerCancel={() => {
+          setHoveredIndex(null);
+          dragRef.current = null;
+        }}
         onKeyDown={onKeyDown}
         onBlur={() => setHoveredIndex(null)}
         style={{ touchAction: "pan-y" }}
@@ -592,7 +628,7 @@ export function ChartView({ stock }: ChartViewProps) {
             aria-live="polite"
           >
             <div class="text-ink-subtle tabular-nums">
-              {canExplain || timeframe === "ALL" ? hoveredPoint.dateStr : `${hoveredPoint.dateStr}, ${hoveredPoint.timeStr}`}
+              {canExplain || timeframe === "5Y" ? hoveredPoint.dateStr : `${hoveredPoint.dateStr}, ${hoveredPoint.timeStr}`}
             </div>
             <div class="mt-0.5 text-sm font-semibold tabular-nums text-ink">
               {formatPrice(hoveredPoint.price)} <span class="text-2xs font-normal text-ink-subtle">{currency}</span>
@@ -622,7 +658,7 @@ export function ChartView({ stock }: ChartViewProps) {
         </p>
       )}
 
-      <dl class="mt-4 grid shrink-0 grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-3 lg:grid-cols-5">
+      <dl class="mt-4 grid shrink-0 grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4">
         {stats.map(([name, value]) => (
           <div key={name}>
             <dt class={label}>{name}</dt>

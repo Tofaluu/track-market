@@ -67,10 +67,12 @@ describe("addUp", () => {
     const prices = pricesFrom(stock);
     expect(sum.total).toBeCloseTo(prices[DAYS].close / prices[DAYS - 60].close - 1, 10);
     expect(sum.market + sum.sector + sum.own).toBeCloseTo(sum.total, 10);
+    const fund = pricesFrom(market);
+    expect(sum.marketMove).toBeCloseTo(fund[DAYS].close / fund[DAYS - 60].close - 1, 10);
   });
 
   it("is zero for no days", () => {
-    expect(addUp([])).toEqual({ total: 0, market: 0, sector: 0, own: 0, usual: 0 });
+    expect(addUp([])).toMatchObject({ total: 0, market: 0, sector: 0, own: 0, usual: 0 });
   });
 });
 

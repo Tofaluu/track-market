@@ -1,7 +1,8 @@
 // Shows how much of a move was the whole market, how much the sector, and how much the company itself.
+import type { ComponentChildren } from "preact";
 import { addUp, type DaySplit } from "../attribution";
 import type { Benchmarks } from "../benchmarks";
-import { explainMove, formatPart } from "../explainMove";
+import { describeFollowing, explainMove, formatPart } from "../explainMove";
 import { Breakdown } from "./Breakdown";
 import { HowItWorks } from "./HowItWorks";
 
@@ -12,9 +13,11 @@ type WhyItMovedProps = {
   /** Finishes "Down 3.2%", as in "today" or "over the past month" */
   when: string;
   newsLink?: string;
+  onCopyLink?: () => void;
+  children?: ComponentChildren;
 };
 
-export function WhyItMoved({ days, company, benchmarks, when, newsLink }: WhyItMovedProps) {
+export function WhyItMoved({ days, company, benchmarks, when, newsLink, onCopyLink, children }: WhyItMovedProps) {
   const split = addUp(days);
   const { headline, detail } = explainMove(split, company, benchmarks, when);
 
@@ -27,6 +30,11 @@ export function WhyItMoved({ days, company, benchmarks, when, newsLink }: WhyItM
             Find the news<span class="sr-only"> (opens a new tab)</span>
           </a>
         )}
+        {onCopyLink && (
+          <button type="button" onClick={onCopyLink} class="ml-3 whitespace-nowrap underline decoration-ink-faint underline-offset-[3px] hover:text-ink hover:decoration-ink">
+            Copy link
+          </button>
+        )}
       </p>
       <div class="mt-3">
         <Breakdown
@@ -38,6 +46,8 @@ export function WhyItMoved({ days, company, benchmarks, when, newsLink }: WhyItM
           ]}
         />
       </div>
+      <p class="mt-3 text-xs text-ink-subtle">{describeFollowing(split, company, benchmarks)}</p>
+      {children}
       <HowItWorks />
     </section>
   );

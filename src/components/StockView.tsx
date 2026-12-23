@@ -1,12 +1,10 @@
-// One stock: its name, price chart and research.
+// One stock: its name and its explained price chart.
 import { store } from "../state";
 import type { Stock } from "../stocks";
-import { AiAnalystView } from "./AiAnalystView";
 import { ChartView } from "./ChartView";
-import { btn, segment, segmented, size } from "./ui";
+import { btn, size } from "./ui";
 
 export function StockView({ stock }: { stock: Stock }) {
-  const view = store.viewMode.value;
   const shares = store.positions.value.find((position) => position.symbol === stock.symbol)?.quantity;
   return (
     <div class="flex h-full flex-col">
@@ -15,18 +13,11 @@ export function StockView({ stock }: { stock: Stock }) {
           <h2 class="truncate text-xl font-semibold tracking-[-0.01em] text-ink">{stock.name}</h2>
           <p class="mt-0.5 truncate text-sm text-ink-muted">
             <span class="font-medium text-ink-soft">{stock.symbol}</span>
-            {[stock.currency, stock.sector, shares && `You own ${shares} shares`].filter(Boolean).map((text) => ` · ${text}`)}
+            {[stock.currency, stock.sector, shares && `You own ${shares.toLocaleString("en-US", { maximumFractionDigits: 4 })} shares`].filter(Boolean).map((text) => ` · ${text}`)}
           </p>
         </div>
         <div class="flex items-center gap-2 max-sm:w-full">
-          <div class={`${segmented} max-sm:flex-1`} role="group" aria-label="View">
-            {(["chart", "ai"] as const).map((id) => (
-              <button key={id} type="button" aria-pressed={view === id} onClick={() => (store.viewMode.value = id)} class={`${segment(view === id)} h-7 max-sm:flex-1`}>
-                {id === "chart" ? "Chart" : "Research"}
-              </button>
-            ))}
-          </div>
-          <button type="button" onClick={() => (store.isTradeModalOpen.value = true)} class={`${btn.primary} ${size.md}`}>
+          <button type="button" onClick={() => (store.isTradeModalOpen.value = true)} class={`${btn.primary} ${size.md} max-sm:flex-1`}>
             Trade
           </button>
           <button
@@ -42,7 +33,7 @@ export function StockView({ stock }: { stock: Stock }) {
           </button>
         </div>
       </header>
-      {view === "chart" ? <ChartView stock={stock} /> : <AiAnalystView stock={stock} />}
+      <ChartView stock={stock} />
     </div>
   );
 }

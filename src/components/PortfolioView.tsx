@@ -2,9 +2,9 @@
 import { useState } from "preact/hooks";
 import { explainPortfolio, formatPart } from "../explainMove";
 import { companyName, formatPrice } from "../format";
-import { settle, STARTING_CASH_CAD } from "../ledger";
+import { settle } from "../ledger";
 import { portfolioMoves, refreshPortfolio, YARDSTICK, type PortfolioMoves } from "../portfolio";
-import { addParts, totalOf } from "../portfolioMove";
+import { addParts, chanceOf, totalOf } from "../portfolioMove";
 import { formatYahooSymbol, tradingDay } from "../services/yahooFinance";
 import { store } from "../state";
 import { Breakdown } from "./Breakdown";
@@ -64,13 +64,19 @@ export function PortfolioView() {
 function EmptyPortfolio() {
   return (
     <div class="max-w-lg">
-      <h2 class="text-xl font-semibold text-ink">You have $100,000 to practise with</h2>
+      <h2 class="text-xl font-semibold text-ink">See what your picks are really doing</h2>
       <p class="mt-1.5 text-sm text-ink-muted">
-        Search for a company, open it and choose Trade. From then on, this page shows how much of every gain or loss was the market, and how
-        much was the companies you picked.
+        {store.user.value
+          ? "You have $100,000 to practise with. Find a stock and choose Trade."
+          : "Import the trades you’ve really made, or practise with $100,000: find a stock, choose Trade, and pick today or any past date."}
       </p>
-      <div class="mt-5 flex gap-2">
-        <button type="button" onClick={focusSearch} class={`${btn.primary} ${size.md}`}>
+      <div class="mt-5 flex flex-wrap gap-2">
+        {!store.user.value && (
+          <button type="button" onClick={() => (store.isImportOpen.value = true)} class={`${btn.primary} ${size.md}`}>
+            Import trades
+          </button>
+        )}
+        <button type="button" onClick={focusSearch} class={`${store.user.value ? btn.primary : btn.secondary} ${size.md}`}>
           Find a stock
         </button>
         {!store.user.value && (
@@ -93,15 +99,16 @@ export function focusSearch() {
 }
 
 function Portfolio({ moves }: { moves: PortfolioMoves }) {
-  const [period, setPeriod] = useState<Period>("day");
+  const [period, setPeriod] = useState<Period>(store.isSample.value ? "all" : "day");
   const { money, signed } = useMoney();
   const { dates, values, yardstick, holdings } = moves;
 
   const last = dates.length - 1;
-  // The day the period is measured from; -1 is the $100,000 before the first trade
+  // The day the period is measured from; -1 is the cash before the first trade
   const startIndex = period === "all" ? -1 : Math.max(-1, last - (period === "day" ? 1 : MONTH_DAYS));
   const startDate = startIndex < 0 ? "" : dates[startIndex];
-  const before = startIndex < 0 ? STARTING_CASH_CAD : values[startIndex];
+  const start = store.startingCash.value;
+  const before = startIndex < 0 ? start : values[startIndex];
   const total = values[last] - before;
 
   const rows = holdings
@@ -109,7 +116,7 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
       const days = history.filter((day) => day.date > startDate);
       const parts = addParts(days);
       const latest = history[history.length - 1];
-      return { stock, parts, total: totalOf(parts), worth: latest.worth, latest };
+      return { stock, days, parts, total: totalOf(parts), worth: latest.worth, latest };
     })
     .filter((row) => row.worth > 0 || Math.abs(row.total) > 0.005)
     .sort((a, b) => Math.abs(b.total) - Math.abs(a.total));
@@ -117,7 +124,7 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
 
   const isToday = dates[last] === tradingDay(Date.now() / 1000);
   const when = period === "day" ? (isToday ? "today" : `on ${dayLabel(dates[last])}`) : period === "month" ? "over the past month" : `since ${dayLabel(dates[0])}`;
-  const versus = yardstick.length > 0 ? total - (yardstick[last] - (startIndex < 0 ? STARTING_CASH_CAD : yardstick[startIndex])) : null;
+  const versus = yardstick.length > 0 ? total - (yardstick[last] - (startIndex < 0 ? start : yardstick[startIndex])) : null;
 
   const breakdown = [
     { name: "The market", part: parts.market },
@@ -128,6 +135,7 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
   ].filter((row, i) => i < 3 || Math.abs(row.part) >= 0.5);
 
   const unusual = rows.filter((row) => row.worth > 0 && row.latest.date === dates[last] && row.latest.strays >= 2).slice(0, 3);
+  const chance = last - startIndex >= MONTH_DAYS ? chanceOf(rows.flatMap((row) => row.days)) : null;
   const chartFrom = period === "month" ? Math.max(0, startIndex) : 0;
 
   return (
@@ -137,9 +145,14 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
           <p class="text-sm text-ink-muted">
             <span class="font-medium text-ink">This is a sample portfolio</span>, bought at real prices on {dayLabel(dates[0])}.
           </p>
-          <button type="button" onClick={() => store.startFresh()} class={`${btn.secondary} ${size.sm}`}>
-            Start my own
-          </button>
+          <div class="flex gap-2">
+            <button type="button" onClick={() => store.startFresh()} class={`${btn.ghost} ${size.sm}`}>
+              Start empty
+            </button>
+            <button type="button" onClick={() => (store.isImportOpen.value = true)} class={`${btn.secondary} ${size.sm}`}>
+              Import my trades
+            </button>
+          </div>
         </div>
       )}
 
@@ -184,7 +197,14 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
         <div class="mt-5">
           <Breakdown rows={breakdown} format={signed} />
         </div>
-        <HowItWorks />
+        {chance !== null && Math.abs(parts.own) >= 1 && (
+          <p class="mt-5 max-w-prose text-sm leading-relaxed text-ink-muted">
+            <strong class="font-semibold text-ink">{chance < 0.05 ? "Probably not just luck." : parts.own < 0 ? "Could just be bad luck." : "Too early to call it skill."}</strong>{" "}
+            The companies you picked {parts.own > 0 ? "added" : "cost you"} {money(Math.abs(parts.own))} beyond their markets and sectors. Chance alone would move them that far{" "}
+            {chance < 0.01 ? "less than 1%" : `about ${Math.round(chance * 100)}%`} of the time.
+          </p>
+        )}
+        <HowItWorks showsLuck={chance !== null} />
       </section>
 
       {unusual.length > 0 && (
@@ -222,6 +242,8 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
   );
 }
 
+const shareCount = (shares: number) => shares.toLocaleString("en-US", { maximumFractionDigits: 4 });
+
 type HoldingRow = { stock: PortfolioMoves["holdings"][number]["stock"]; parts: ReturnType<typeof addParts>; total: number; worth: number };
 
 function Holdings({ rows, money, signed, accountValue }: { rows: HoldingRow[]; money: (n: number) => string; signed: (n: number) => string; accountValue: number }) {
@@ -252,7 +274,7 @@ function Holdings({ rows, money, signed, accountValue }: { rows: HoldingRow[]; m
                 <button type="button" class="block w-full text-left">
                   <span class="font-semibold text-ink">{stock.symbol}</span>
                   <span class="block truncate text-xs text-ink-muted">
-                    {quantities.has(stock.symbol) ? `${quantities.get(stock.symbol)} shares` : "Sold"}
+                    {quantities.has(stock.symbol) ? `${shareCount(quantities.get(stock.symbol)!)} shares` : "Sold"}
                   </span>
                 </button>
               </th>
@@ -293,7 +315,7 @@ function TradeHistory({ money }: { money: (n: number) => string }) {
         {trades.map((trade) => (
           <li key={trade.id} class="flex items-baseline justify-between gap-4 py-2.5">
             <span class="min-w-0 truncate text-ink-soft">
-              {trade.trade_type === "BUY" ? "Bought" : "Sold"} {trade.quantity} {names.get(trade.symbol) ?? trade.symbol} at {money(trade.price)}
+              {trade.trade_type === "BUY" ? "Bought" : "Sold"} {shareCount(trade.quantity)} {names.get(trade.symbol) ?? trade.symbol} at {money(trade.price)}
             </span>
             <time dateTime={trade.created_at} class="shrink-0 text-xs text-ink-subtle">
               {dayLabel(tradingDay(Date.parse(trade.created_at) / 1000), true)}
@@ -308,6 +330,6 @@ function TradeHistory({ money }: { money: (n: number) => string }) {
 /** The account's value from the last known prices, for places that can't wait for the full history. */
 export function accountValue(): number | null {
   const moves = portfolioMoves.value;
-  if (moves && moves !== "failed" && !store.sampleFailed.value) return moves.values[moves.values.length - 1] ?? settle([]).cash;
+  if (moves && moves !== "failed" && !store.sampleFailed.value) return moves.values[moves.values.length - 1] ?? settle([], store.startingCash.value).cash;
   return null;
 }

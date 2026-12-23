@@ -14,22 +14,26 @@
 - **Explains your portfolio.** Each day, month or since you started: how much was the market, your sectors, your companies, and the US dollar. The parts add up to the change in your account, to the cent. A dashed line shows the same money in one world index fund.
 - **Explains any stretch of a chart.** Drag across a drop and see what caused it. A dashed line shows where the price would be if only the market and its sector had moved it, and circles mark the days the company moved on its own.
 - **Points to the news only when there is some to find.** When a company moves far more than it usually does on its own, its recent headlines appear beside it.
-- **Paper trading.** $100,000 CAD to practise with, at live prices, on any US or Canadian listing. It works without an account and stays in your browser. Sign in to keep it on every device.
-- **Research with sources.** With your own free Gemini key, ask why a stock moved this week. The prompt contains the exact split, so the answer explains only the company's own part, and every claim links to its page.
+- **Tells skill from luck.** Your picks added $2,000 beyond their markets and sectors. Chance alone would do that 71% of the time, and it says so.
+- **Works on your real trades.** Import the CSV your broker exports. It stays in your browser, stock splits are handled, and trades without a price get that day's close. Or practise with $100,000 CAD, buying today or on any past date.
+- **Links to an explanation.** Copy a link to any stretch of a chart, and it opens on the same days with the same split.
+- **Asks one good question.** With your own free Gemini key, ask what happened over the days on screen. The prompt contains the exact split, so the answer explains only the company's own part, with links to its sources.
 
 ![NVIDIA over six months with a stretch selected and split into the US market, chip stocks and NVIDIA itself](docs/screenshot-chart.png)
 
 ## Does the split hold up?
 
-Each day is judged only by the 250 trading days before it. Over 73 companies and 27,674 days:
+Each day is judged only by the 250 trading days before it. Over 73 companies and 27,747 days:
 
 | Method | Daily movement explained (middle company) |
 |---|---|
 | Subtract the index from the stock | 11.5% |
-| Market part | 12.8% |
+| Market part | 12.9% |
 | **Market and sector parts** | **43.2%** |
 
-It does well where a sector moves together (ExxonMobil 83%) and poorly for companies that go their own way (GameStop 1%). [docs/attribution.md](docs/attribution.md) covers the method and what it can't tell you, and `npx vite-node scripts/check-attribution.ts` reruns the check on current prices.
+Big companies are part of their own sector fund, which flatters that last number. Comparing each company only with *other* companies in its sector gives 31% instead of 43%: still more than twice what the market explains alone. It does poorly for companies that go their own way (GameStop 1%).
+
+The luck figure is checked the same way. Results it calls rarer than 1 in 20 came up 6% to 8% of the time, so it's slightly too quick to see skill. [docs/attribution.md](docs/attribution.md) covers the method and what it can't tell you, and `npx vite-node scripts/check-attribution.ts` reruns the check on current prices.
 
 ## How it works
 
@@ -37,11 +41,12 @@ It does well where a sector moves together (ExxonMobil 83%) and poorly for compa
 flowchart LR
     Yahoo["Yahoo Finance"] --> Proxy["Cloudflare Worker<br/>adds CORS headers"]
     Proxy -- "daily closes: stock, market, sector, USD/CAD" --> Split["attribution.ts<br/>splits each day"]
+    CSV["Broker's CSV"] -- "importTrades.ts" --> Trades
     Trades["Trades<br/>browser, or Supabase when signed in"] --> Move["portfolioMove.ts<br/>splits each dollar"]
     Split --> Move
     Split --> Chart["Stock chart"]
     Move --> Portfolio["Portfolio screen"]
-    Split -- "this week's exact split" --> Gemini["Gemini + Google Search"]
+    Split -- "the exact split" --> Gemini["Gemini + Google Search"]
 ```
 
 - **The split is arithmetic, not AI.** [`attribution.ts`](src/attribution.ts) fits the stock to its market, then what's left to its sector's own movement. [`portfolioMove.ts`](src/portfolioMove.ts) turns that into dollars, adding exchange rates and trades made partway through a day. Both are pure functions, tested on made-up stocks whose true parts are known.

@@ -1,10 +1,11 @@
 // The portfolio's history, split day by day and holding by holding, for whichever screens show it.
 import { computed, effect, signal } from "@preact/signals";
 import { splitDays, type DailyClose } from "./attribution";
-import { benchmarksFor, isBroadFund, isFund } from "./benchmarks";
-import { STARTING_CASH_CAD, type Trade } from "./ledger";
+import { isBroadFund, isFund } from "./benchmarks";
+import type { Trade } from "./ledger";
+import { loadSplit } from "./loadSplit";
 import { holdingHistory, sameMoneyIn, totalOf, type HoldingDay } from "./portfolioMove";
-import { fetchDailyCloses, formatYahooSymbol } from "./services/yahooFinance";
+import { fetchDailyCloses, fetchDailyHistory, formatYahooSymbol } from "./services/yahooFinance";
 import { store } from "./state";
 import { getStockExpectedCurrency, type Stock } from "./stocks";
 import { stockFromSymbol } from "./tickerDatabase";
@@ -28,22 +29,20 @@ const moves = signal<{ trades: Trade[]; result: PortfolioMoves | "failed" } | nu
 export const portfolioMoves = computed(() => (moves.value?.trades === store.trades.value ? moves.value.result : null));
 
 const MARKET_FUNDS = { USD: "SPY", CAD: "XIC.TO" };
+type Range = "2y" | "10y";
 
-async function loadHolding(symbol: string, trades: Trade[], usdToCad: DailyClose[], range: "2y" | "10y"): Promise<HoldingMoves | null> {
-  const stock = store.stocks.peek().find((listed) => listed.symbol === symbol) ?? stockFromSymbol(symbol);
-  const currency = getStockExpectedCurrency(stock.symbol, stock.sector, stock.currency);
-  const broad = isBroadFund(stock);
-  const benchmarks = benchmarksFor(stock) ?? { market: { symbol: MARKET_FUNDS[currency], name: "" }, sector: undefined };
-  const [closes, market, sector] = await Promise.all([
-    fetchDailyCloses(formatYahooSymbol(stock.symbol, stock.sector, stock.currency), range),
-    broad ? [] : fetchDailyCloses(benchmarks.market.symbol, range),
-    benchmarks.sector ? fetchDailyCloses(benchmarks.sector.symbol, range) : [],
-  ]);
-  if (closes.length === 0) return null;
-  let days = market.length > 0 ? splitDays(closes, market, sector.length > 0 ? sector : undefined) : [];
+const stockOf = (symbol: string) => store.stocks.peek().find((listed) => listed.symbol === symbol) ?? stockFromSymbol(symbol);
+const historyOf = (stock: Stock, range: Range) => fetchDailyHistory(formatYahooSymbol(stock.symbol, stock.sector, stock.currency), range);
+
+async function daysOf(stock: Stock, closes: DailyClose[], range: Range) {
+  if (isBroadFund(stock)) return [];
+  if (!isFund(stock)) {
+    const split = await loadSplit(stock, range);
+    return split.status === "ready" ? split.days : [];
+  }
   // A narrow fund is its sector, so whatever the market doesn't explain is the sector's
-  if (isFund(stock)) days = days.map((day) => ({ ...day, sector: day.own, own: 0 }));
-  return { stock, history: holdingHistory({ trades, closes, days, isUsd: currency === "USD", isBroadFund: broad }, usdToCad) };
+  const market = await fetchDailyCloses(MARKET_FUNDS[getStockExpectedCurrency(stock.symbol, stock.sector, stock.currency)], range);
+  return market.length > 0 ? splitDays(closes, market).map((day) => ({ ...day, sector: day.own, own: 0 })) : [];
 }
 
 let latest = 0;
@@ -58,25 +57,53 @@ export async function refreshPortfolio() {
   const firstTrade = trades.reduce((first, trade) => (trade.created_at < first ? trade.created_at : first), trades[0].created_at);
   // A split needs a year of prices before the first day it explains
   const range = Date.now() - Date.parse(firstTrade) > 360 * 86_400_000 ? "10y" : "2y";
-  const symbols = [...new Set(trades.map((trade) => trade.symbol))];
-  const [usdToCad, fund] = await Promise.all([fetchDailyCloses("USDCAD=X", range), fetchDailyCloses(formatYahooSymbol(YARDSTICK), range)]);
-  const holdings = await Promise.all(symbols.map((symbol) => loadHolding(symbol, trades.filter((trade) => trade.symbol === symbol), usdToCad, range)));
+  const stocks = [...new Set(trades.map((trade) => trade.symbol))].map(stockOf);
+  const [usdToCad, fund, histories] = await Promise.all([
+    fetchDailyCloses("USDCAD=X", range),
+    fetchDailyCloses(formatYahooSymbol(YARDSTICK), range),
+    Promise.all(stocks.map((stock) => historyOf(stock, range))),
+  ]);
   if (request !== latest) return;
 
-  const complete = holdings.filter((holding) => holding !== null);
-  if (complete.length < holdings.length || usdToCad.length === 0) {
+  const splits = Object.fromEntries(stocks.flatMap((stock, i) => (histories[i].splits.length > 0 ? [[stock.symbol, histories[i].splits]] : [])));
+  const known = store.splits.peek();
+  if (Object.keys(splits).some((symbol) => JSON.stringify(splits[symbol]) !== JSON.stringify(known[symbol]))) {
+    // Restates the trades, which brings us back here
+    store.splits.value = { ...known, ...splits };
+    if (store.trades.peek() !== trades) return;
+  }
+
+  if (usdToCad.length === 0 || histories.some((history) => history.closes.length === 0)) {
     // One missing price would make every total wrong, so show nothing new instead
     if (moves.peek()?.trades !== trades) moves.value = { trades, result: "failed" };
     return;
   }
+  const holdings = await Promise.all(
+    stocks.map(async (stock, i) => {
+      const { closes } = histories[i];
+      const history = holdingHistory(
+        {
+          trades: trades.filter((trade) => trade.symbol === stock.symbol),
+          closes,
+          days: await daysOf(stock, closes, range),
+          isUsd: getStockExpectedCurrency(stock.symbol, stock.sector, stock.currency) === "USD",
+          isBroadFund: isBroadFund(stock),
+        },
+        usdToCad,
+      );
+      return { stock, history };
+    }),
+  );
+  if (request !== latest) return;
 
   const gained = new Map<string, number>();
-  for (const { history } of complete) for (const day of history) gained.set(day.date, (gained.get(day.date) ?? 0) + totalOf(day));
+  for (const { history } of holdings) for (const day of history) gained.set(day.date, (gained.get(day.date) ?? 0) + totalOf(day));
   const dates = [...gained.keys()].sort();
-  let value = STARTING_CASH_CAD;
+  const start = store.startingCash.peek();
+  let value = start;
   const values = dates.map((date) => (value += gained.get(date)!));
-  const yardstick = fund.length > 0 ? sameMoneyIn(fund, trades, dates).map((gain) => STARTING_CASH_CAD + gain) : [];
-  moves.value = { trades, result: { holdings: complete, dates, values, yardstick } };
+  const yardstick = fund.length > 0 ? sameMoneyIn(fund, trades, dates).map((gain) => start + gain) : [];
+  moves.value = { trades, result: { holdings, dates, values, yardstick } };
 }
 
 /** Recalculates after every trade and every round of quotes. */
