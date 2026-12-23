@@ -1,6 +1,6 @@
 // Splits what a portfolio gained or lost, in dollars, into the market, sectors, the companies themselves, the
 // exchange rate and the timing of trades. The parts always add up to the change in the account's value.
-import type { DailyClose, DaySplit } from "./attribution";
+import { logWeight, rescale, type DailyClose, type DaySplit } from "./attribution";
 import { dayOfTrade, signedShares, type Trade } from "./ledger";
 
 export type MoneyParts = {
@@ -61,12 +61,10 @@ export function lookup(series: DailyClose[]): (date: string) => number {
   };
 }
 
-/** What a holding gained or lost each trading day since it was first bought, in the account's currency. */
-export function holdingHistory({ trades, closes, days, dividends = [], rates, isBroadFund }: HoldingInput): HoldingDay[] {
-  if (trades.length === 0 || closes.length === 0) return [];
+/** Every trading day with what the price and the exchange rate were before and after it. */
+function stepsOf({ closes, days, dividends = [], rates }: HoldingInput) {
   const priceOn = lookup(closes);
   const rateOn = rates ? lookup(rates) : () => 1;
-  const orders = trades.map((trade) => ({ day: dayOfTrade(trade), shares: signedShares(trade), price: trade.price })).sort((a, b) => a.day.localeCompare(b.day));
 
   const paidBetween = (from: string, date: string) => dividends.reduce((sum, paid) => (paid.date > from && paid.date <= date ? sum + paid.amount : sum), 0);
   // Days too early to split, or that one exchange was closed on, still count: as the stock's own move
@@ -80,12 +78,32 @@ export function holdingHistory({ trades, closes, days, dividends = [], rates, is
   const before = dates.filter((date) => first === undefined || date <= first);
   const after = last === undefined ? [] : dates.filter((date) => date >= last);
   const consecutive = (list: string[]) => list.slice(1).map((date, i) => plain(list[i], date));
-  const steps = [...consecutive(before), ...days, ...consecutive(after)];
+  const lastDate = dates[dates.length - 1];
+  // The exchange rate keeps moving after the stock market closes, so the last day uses the latest one
+  const rateAt = (date: string) => (date === lastDate ? rateOn("9999-12-31") : rateOn(date));
+  const steps = [...consecutive(before), ...days, ...consecutive(after)].map((step) => {
+    const paid = paidBetween(step.from, step.date);
+    const [priceBefore, priceAfter] = [priceOn(step.from), priceOn(step.date)];
+    return { ...step, paid, priceBefore, priceAfter, rateBefore: rateAt(step.from), rateAfter: rateAt(step.date), move: (priceAfter + paid) / priceBefore - 1 };
+  });
+  return { steps, firstDate: dates[0], lastDate, openingValue: priceOn(dates[0]) * rateAt(dates[0]) };
+}
+type Step = ReturnType<typeof stepsOf>["steps"][number];
+
+/** A day's parts as fractions of the price before it, dividends included. */
+const partsOf = (step: Step, isBroadFund = false) =>
+  isBroadFund ? { market: step.move, sector: 0, own: 0 } : { market: step.market, sector: step.sector, own: step.move - step.market - step.sector };
+
+/** What a holding gained or lost each trading day since it was first bought, in the account's currency. */
+export function holdingHistory(input: HoldingInput): HoldingDay[] {
+  const { trades, closes, isBroadFund } = input;
+  if (trades.length === 0 || closes.length === 0) return [];
+  const { steps, firstDate, lastDate, openingValue } = stepsOf(input);
+  const orders = trades.map((trade) => ({ day: dayOfTrade(trade), shares: signedShares(trade), price: trade.price })).sort((a, b) => a.day.localeCompare(b.day));
 
   const history: HoldingDay[] = [];
   let shares = 0;
   let next = 0;
-  const lastDate = dates[dates.length - 1];
   const settleUpTo = (date: string, value: number) => {
     let timing = 0;
     for (; next < orders.length && (orders[next].day <= date || date === lastDate); next++) {
@@ -94,27 +112,20 @@ export function holdingHistory({ trades, closes, days, dividends = [], rates, is
     }
     return timing;
   };
-  // The exchange rate keeps moving after the stock market closes, so the last day uses the latest one
-  const rateAt = (date: string) => (date === lastDate ? rateOn("9999-12-31") : rateOn(date));
-
-  const openingValue = priceOn(dates[0]) * rateAt(dates[0]);
-  const openingTiming = settleUpTo(dates[0], openingValue);
-  if (next > 0) history.push({ ...NO_PARTS, timing: openingTiming, dividends: 0, date: dates[0], worth: shares * openingValue, strays: 0, isSplit: false });
+  const openingTiming = settleUpTo(firstDate, openingValue);
+  if (next > 0) history.push({ ...NO_PARTS, timing: openingTiming, dividends: 0, date: firstDate, worth: shares * openingValue, strays: 0, isSplit: false });
 
   for (const step of steps) {
     if (next === 0 && orders[0].day > step.date && step.date !== lastDate) continue;
     const held = shares;
-    const [priceBefore, priceAfter] = [priceOn(step.from), priceOn(step.date)];
-    const [rateBefore, rateAfter] = [rateAt(step.from), rateAt(step.date)];
+    const { priceBefore, priceAfter, rateBefore, rateAfter, paid } = step;
     const base = held * priceBefore * rateBefore;
-    const paid = paidBetween(step.from, step.date);
-    const move = (priceAfter + paid) / priceBefore - 1;
-    const parts = isBroadFund
-      ? { market: base * move, sector: 0, own: 0 }
-      : { market: base * step.market, sector: base * step.sector, own: base * (move - step.market - step.sector) };
+    const { market, sector, own } = partsOf(step, isBroadFund);
     const timing = settleUpTo(step.date, priceAfter * rateAfter);
     history.push({
-      ...parts,
+      market: base * market,
+      sector: base * sector,
+      own: base * own,
       currency: held * (priceAfter + paid) * (rateAfter - rateBefore),
       timing,
       dividends: held * paid * rateAfter,
@@ -125,6 +136,103 @@ export function holdingHistory({ trades, closes, days, dividends = [], rates, is
     });
   }
   return history;
+}
+
+type Lot = { shares: number; from: number; to: number };
+
+/** Which shares were held from when to when, as places among `dates`. The first bought are the first sold. */
+export function lotsOf(trades: Trade[], dates: string[]): Lot[] {
+  const last = dates.length - 1;
+  const at = (day: string) => {
+    const found = dates.findIndex((date) => date >= day);
+    return found < 0 ? last : found;
+  };
+  const open: Lot[] = [];
+  const closed: Lot[] = [];
+  const orders = trades.map((trade) => ({ at: at(dayOfTrade(trade)), shares: signedShares(trade) })).sort((a, b) => a.at - b.at || b.shares - a.shares);
+  for (const order of orders) {
+    if (order.shares > 0) open.push({ shares: order.shares, from: order.at, to: last });
+    for (let left = -order.shares; left > 1e-9 && open.length > 0; ) {
+      const sold = Math.min(left, open[0].shares);
+      closed.push({ shares: sold, from: open[0].from, to: order.at });
+      open[0].shares -= sold;
+      left -= sold;
+      if (open[0].shares <= 1e-9) open.shift();
+    }
+  }
+  return [...closed, ...open].filter((lot) => lot.to > lot.from);
+}
+
+export type HoldingMove = {
+  /** The parts of what was gained after `from` and up to `to`, which add up to the same as the days between them */
+  between: (from: string, to: string) => MoneyParts;
+  /** The company's own part of each day, for every dollar put in. Later gains don't make later days count for more. */
+  bets: { date: string; own: number; isSplit: boolean }[];
+};
+
+/**
+ * Splits what a holding did over any stretch. Adding up daily dollars would let one month on a big balance outweigh
+ * years on a small one, so each batch of shares has its growth split instead, and only then turned into dollars.
+ */
+export function holdingMove(input: HoldingInput): HoldingMove {
+  const { trades, closes, isBroadFund } = input;
+  if (trades.length === 0 || closes.length === 0) return { between: () => ({ ...NO_PARTS }), bets: [] };
+  const { steps, firstDate, openingValue } = stepsOf(input);
+  const dates = [firstDate, ...steps.map((step) => step.date)];
+  const values = [openingValue, ...steps.map((step) => step.priceAfter * step.rateAfter)];
+  const lots = lotsOf(trades, dates);
+  // Dividends leave the price, so they're kept out of its growth and added as the cash they are
+  const receiver = isBroadFund ? "market" : steps.some((step) => step.usual === Infinity && step.sector !== 0) ? "sector" : "own";
+
+  const logs = [{ market: 0, sector: 0, own: 0, currency: 0, paid: 0 }];
+  for (const step of steps) {
+    const before = logs[logs.length - 1];
+    const parts = partsOf(step, isBroadFund);
+    parts[receiver] -= step.paid / step.priceBefore;
+    const rate = step.rateAfter / step.rateBefore - 1;
+    const price = step.priceAfter / step.priceBefore;
+    const weight = logWeight(price * (1 + rate) - 1);
+    logs.push({
+      market: before.market + weight * parts.market,
+      sector: before.sector + weight * parts.sector,
+      own: before.own + weight * parts.own,
+      currency: before.currency + weight * rate * price,
+      paid: before.paid + step.paid * step.rateAfter,
+    });
+  }
+
+  const placeOf = lookup(dates.map((date, i) => ({ date, close: i })));
+  const orders = trades.map((trade) => {
+    const found = dates.findIndex((date) => date >= dayOfTrade(trade));
+    const at = found < 0 ? dates.length - 1 : found;
+    return { at, timing: signedShares(trade) * (values[at] - trade.price) };
+  });
+  const between = (from: string, to: string) => {
+    const [first, last] = [from < dates[0] ? -1 : placeOf(from), to < dates[0] ? -1 : placeOf(to)];
+    const sum = { ...NO_PARTS };
+    for (const lot of lots) {
+      const [start, end] = [Math.max(lot.from, first), Math.min(lot.to, last)];
+      if (end <= start) continue;
+      const worth = lot.shares * values[start];
+      const scale = worth * rescale(values[end] / values[start] - 1);
+      for (const part of ["market", "sector", "own", "currency"] as const) sum[part] += scale * (logs[end][part] - logs[start][part]);
+      sum[receiver] += lot.shares * (logs[end].paid - logs[start].paid);
+    }
+    for (const order of orders) if (order.at > first && order.at <= last) sum.timing += order.timing;
+    return sum;
+  };
+
+  const stake = dates.map(() => 0);
+  for (const lot of lots) {
+    stake[lot.from] += lot.shares * values[lot.from];
+    stake[lot.to] -= lot.shares * values[lot.from];
+  }
+  let staked = 0;
+  const bets = steps.flatMap((step, i) => {
+    staked += stake[i];
+    return staked > 1e-6 ? [{ date: step.date, own: staked * partsOf(step, isBroadFund).own, isSplit: !isBroadFund && Number.isFinite(step.usual) }] : [];
+  });
+  return { between, bets };
 }
 
 /** What the same money would have gained by each date in one fund, bought and sold on the same days. */
@@ -156,6 +264,8 @@ const CLEAR = Math.log(20);
 export type Verdict = {
   /** How often plain chance would move these companies' own parts at least this far, from 0 to 1 */
   chance: number;
+  /** Whether they did better than nothing, counting every dollar put in the same */
+  isAhead: boolean;
   /** Too far for luck, even counting every day someone could have looked and stopped there */
   isClear: boolean;
   /** How many more years at this pace before it would be clear, or null when that's over MOST_YEARS */
@@ -186,5 +296,5 @@ export function judge(days: Pick<HoldingDay, "date" | "own" | "isSplit">[]): Ver
   let yearsToTell: number | null = isClear ? 0 : null;
   const soFar = moves.length / DAYS_A_YEAR;
   for (let more = 0.25; yearsToTell === null && more <= MOST_YEARS; more += 0.25) if (isClearAfter(1 + more / soFar)) yearsToTell = more;
-  return { chance: tailOf(Math.abs(total) / Math.sqrt(variance)), isClear, yearsToTell };
+  return { isAhead: total > 0, chance: tailOf(Math.abs(total) / Math.sqrt(variance)), isClear, yearsToTell };
 }

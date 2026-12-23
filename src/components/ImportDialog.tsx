@@ -17,7 +17,7 @@ export function ImportDialog() {
   const [text, setText] = useState("");
   const [isReading, setIsReading] = useState(false);
   const [problem, setProblem] = useState("");
-  const [found, setFound] = useState<(Imported & { ignored: number }) | null>(null);
+  const [found, setFound] = useState<(Imported & { ignored: number; shorts: number }) | null>(null);
   const close = () => (store.isImportOpen.value = false);
   if (!store.isImportOpen.value) return null;
 
@@ -25,8 +25,8 @@ export function ImportDialog() {
     setIsReading(true);
     setProblem("");
     try {
-      const { rows, ignored } = readTrades(contents);
-      setFound({ ...(await buildTrades(rows)), ignored });
+      const { rows, ignored, shorts } = readTrades(contents);
+      setFound({ ...(await buildTrades(rows)), ignored, shorts });
     } catch (error) {
       setProblem(error instanceof Error ? error.message : "That file couldn’t be read.");
     }
@@ -86,8 +86,13 @@ export function ImportDialog() {
               </tbody>
             </table>
           </div>
+          {found.shorts > 0 && (
+            <p>
+              Left out {found.shorts} short {found.shorts === 1 ? "sale or buyback" : "sales and buybacks"}. TrackMarket only follows shares you own.
+            </p>
+          )}
           {(found.skipped.length > 0 || found.ignored > 0) && (
-            <details>
+            <details open={found.skipped.length > 0}>
               <summary class="w-fit">
                 Left out {found.skipped.length + found.ignored} {found.skipped.length + found.ignored === 1 ? "line" : "lines"}
               </summary>

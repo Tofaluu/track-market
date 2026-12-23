@@ -20,6 +20,8 @@ type Toast = { message: string; undo?: () => void };
 const WATCHLIST_KEY = "marketpulse_watchlist_v3";
 const STARTER_KEY = "marketpulse_starter_untouched";
 const UI_KEY = "marketpulse_ui_state";
+/** What was looked up about each stock ever traded, so its sector outlasts its place on the watchlist */
+const KNOWN_KEY = "marketpulse_known_stocks";
 const GUEST_KEY = "marketpulse_guest_account";
 
 function read<T>(key: string): T | null {
@@ -291,6 +293,14 @@ class StockStore {
     });
   }
 
+  private known = read<Record<string, Stock>>(KNOWN_KEY) ?? {};
+  /** A stock that was traded, whether or not it's still on the watchlist. */
+  async stockOf(symbol: string): Promise<Stock> {
+    const stock = this.stocks.peek().find((listed) => listed.symbol === symbol) ?? this.known[symbol] ?? (await findStock(symbol));
+    if (stock.sector && !this.known[symbol]) write(KNOWN_KEY, (this.known = { ...this.known, [symbol]: { ...stock, synced: false } }));
+    return stock;
+  }
+
   /** Everything owned stays on the watchlist, which is where its price comes from. */
   private listHoldings() {
     return this.listStocks(this.positions.value.map((position) => position.symbol));
@@ -376,7 +386,7 @@ class StockStore {
   /** The trades as they were made, in a file this app can read back in. */
   exportTrades(): string {
     const lines = inOrder(this.rawTrades.value).map((trade) => {
-      const stock = this.stocks.value.find(({ symbol }) => symbol === trade.symbol) ?? stockFromSymbol(trade.symbol);
+      const stock = this.stocks.value.find(({ symbol }) => symbol === trade.symbol) ?? this.known[trade.symbol] ?? stockFromSymbol(trade.symbol);
       const currency = getStockExpectedCurrency(stock.symbol, stock.sector, stock.currency);
       const price = currency === "CAD" ? trade.price : (trade.usd ?? trade.price / lookup(this.rates.value)(dayOfTrade(trade)));
       return [dayOfTrade(trade), formatYahooSymbol(stock.symbol, stock.sector, stock.currency), trade.trade_type === "BUY" ? "Buy" : "Sell", trade.quantity, Number(price.toFixed(4)), currency].join(",");

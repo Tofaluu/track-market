@@ -18,6 +18,25 @@ export function withDividends(closes: DailyClose[], dividends: { date: string; a
   });
 }
 
+type Paid = { date: string; amount: number };
+/**
+ * What one share was really worth on each day, and all it handed out. Yahoo lowers the prices before a spin-off; here
+ * they're put back, and the other company's shares count as if they were sold for cash that day.
+ */
+export function asHeld({ closes, dividends, spinOffs }: { closes: DailyClose[]; dividends: Paid[]; spinOffs: { date: string; ratio: number }[] }): { closes: DailyClose[]; dividends: Paid[] } {
+  if (spinOffs.length === 0) return { closes, dividends };
+  const factor = (date: string) => spinOffs.reduce((product, spinOff) => (spinOff.date > date ? product * spinOff.ratio : product), 1);
+  const held = closes.map(({ date, close }) => ({ date, close: close * factor(date) }));
+  const handedOut = spinOffs.flatMap(({ date, ratio }) => {
+    const before = held.filter((day) => day.date < date).pop();
+    return before ? [{ date, amount: (before.close * (ratio - 1)) / ratio }] : [];
+  });
+  return {
+    closes: held,
+    dividends: [...dividends.map(({ date, amount }) => ({ date, amount: amount * factor(date) })), ...handedOut].sort((a, b) => a.date.localeCompare(b.date)),
+  };
+}
+
 /** Fractions of the starting price, so 0.02 is +2%. The three parts add up to `total`. */
 export type Split = { total: number; market: number; sector: number; own: number };
 
@@ -103,24 +122,39 @@ export function splitDays(stock: DailyClose[], market: DailyClose[], sector?: Da
 
 export type Stretch = Omit<DaySplit, "date" | "from">;
 
-/** Adds days up into one move. Each day counts by what the stock was worth going into it, so the parts still sum. */
-export function addUp(days: DaySplit[]): Stretch {
-  const sum = { total: 0, market: 0, sector: 0, own: 0, usual: 0, follows: 0, marketMove: 0, sectorMove: 0 };
+/**
+ * How much a day's parts count towards the growth of a longer stretch. Growth multiplies, so parts can only be added
+ * on a log scale; `rescale` brings the sum back. This is Carino's linking, which fund reports use.
+ */
+export const logWeight = (move: number) => (Math.abs(move) < 1e-9 ? 1 : Math.log1p(move) / move);
+export const rescale = (total: number) => 1 / logWeight(total);
+
+/** What each part comes to by the end of every day, counting from the first. The parts always add up to `total`. */
+export function runningParts(days: Split[]): Split[] {
+  const logs = { market: 0, sector: 0, own: 0 };
   let worth = 1;
-  let spread = 0;
-  for (const day of days) {
-    sum.market += worth * day.market;
-    sum.sector += worth * day.sector;
-    sum.own += worth * day.own;
-    spread += (worth * day.usual) ** 2;
+  return days.map((day) => {
+    const weight = logWeight(day.total);
+    logs.market += weight * day.market;
+    logs.sector += weight * day.sector;
+    logs.own += weight * day.own;
     worth *= 1 + day.total;
-    sum.follows += day.follows / days.length;
-    sum.marketMove = (1 + sum.marketMove) * (1 + day.marketMove) - 1;
-    sum.sectorMove = (1 + sum.sectorMove) * (1 + day.sectorMove) - 1;
-  }
-  sum.total = worth - 1;
-  sum.usual = Math.sqrt(spread);
-  return sum;
+    const scale = rescale(worth - 1);
+    return { total: worth - 1, market: scale * logs.market, sector: scale * logs.sector, own: scale * logs.own };
+  });
+}
+
+/** Adds days up into one move. */
+export function addUp(days: DaySplit[]): Stretch {
+  const parts = runningParts(days).pop() ?? { total: 0, market: 0, sector: 0, own: 0 };
+  const grown = (move: "marketMove" | "sectorMove") => days.reduce((worth, day) => worth * (1 + day[move]), 1) - 1;
+  return {
+    ...parts,
+    usual: rescale(parts.total) * Math.sqrt(days.reduce((sum, day) => sum + day.usual ** 2, 0)),
+    follows: days.reduce((sum, day) => sum + day.follows / days.length, 0),
+    marketMove: grown("marketMove"),
+    sectorMove: grown("sectorMove"),
+  };
 }
 
 /** Days when the company itself moved far more than it usually does, biggest first. */

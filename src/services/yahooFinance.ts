@@ -171,7 +171,12 @@ export async function fetchPriceChart(symbol: string, timeframe: Timeframe, sect
 export type StockSplit = { date: string; ratio: number };
 /** Paid per share, in the stock's own currency, to whoever held it before `date`. */
 export type Dividend = { date: string; amount: number };
-type DailyHistory = { closes: DailyClose[]; splits: StockSplit[]; dividends: Dividend[] };
+/** `spinOffs` handed holders shares in another company. Yahoo writes them as splits, though nobody's share count changed. */
+export type DailyHistory = { closes: DailyClose[]; splits: StockSplit[]; spinOffs: StockSplit[]; dividends: Dividend[] };
+
+const divisor = (a: number, b: number): number => (b ? divisor(b, a % b) : a);
+/** Real splits are 10:1, 3:2 or 1:8. A spin-off comes out as something like 1253:1000. */
+const isRealSplit = (to: number, from: number) => Math.min(to, from) / divisor(to, from) <= 20;
 
 const dailyCache = new Map<string, { at: number; history: Promise<DailyHistory> }>();
 const DAILY_CACHE_MS = 60_000;
@@ -190,12 +195,17 @@ export function fetchDailyHistory(yahooSymbol: string, range: "2y" | "10y"): Pro
     const byDay = new Map(result ? ticksOf(result, true).map((tick) => [dayOf(tick.timestamp), tick.price]) : []);
     // A failed download must not be remembered as "no history"
     if (byDay.size === 0) dailyCache.delete(key);
-    const splits = Object.values<any>(result?.events?.splits ?? {}).map((split) => ({ date: dayOf(split.date), ratio: split.numerator / split.denominator }));
+    const changes = Object.values<any>(result?.events?.splits ?? {}).map((split) => ({
+      date: dayOf(split.date),
+      ratio: split.numerator / split.denominator,
+      isReal: isRealSplit(split.numerator, split.denominator),
+    }));
+    const only = (isReal: boolean) => changes.filter((change) => change.isReal === isReal).map(({ date, ratio }) => ({ date, ratio }));
     const dividends = Object.values<any>(result?.events?.dividends ?? {})
       .map((paid) => ({ date: dayOf(paid.date), amount: Number(paid.amount) }))
       .filter((paid) => paid.amount > 0)
       .sort((a, b) => a.date.localeCompare(b.date));
-    return { closes: [...byDay].map(([date, close]) => ({ date, close })), splits, dividends };
+    return { closes: [...byDay].map(([date, close]) => ({ date, close })), splits: only(true), spinOffs: only(false), dividends };
   });
   dailyCache.set(key, { at: Date.now(), history });
   return history;

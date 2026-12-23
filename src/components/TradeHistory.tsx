@@ -10,8 +10,6 @@ import { dayLabel } from "./PortfolioChart";
 import { btn, size } from "./ui";
 
 const FIRST_SHOWN = 6;
-/** Over longer stretches the parts outgrow the move they explain, so the chart stops at a year too */
-const SPLIT_DAYS = 252;
 export const shareCount = (shares: number) => shares.toLocaleString("en-US", { maximumFractionDigits: 4 });
 
 /** What a share from a trade is worth now, with the dividends it has paid since. */
@@ -24,7 +22,7 @@ function since(trade: Trade, holding: HoldingMoves): { total: number; own: numbe
   if (closes[closes.length - 1].date <= day) return null;
   const total = worthNow(trade, holding) / trade.price - 1;
   const after = days.filter((move) => move.date > day);
-  const isCovered = !isBroadFund && after.length > 0 && after.length <= SPLIT_DAYS && after[0].from <= day && Number.isFinite(after[0].usual);
+  const isCovered = !isBroadFund && after.length > 0 && after[0].from <= day && Number.isFinite(after[0].usual);
   return { total, own: isCovered ? addUp(after).own : null };
 }
 

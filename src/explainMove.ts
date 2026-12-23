@@ -73,6 +73,6 @@ export function explainPortfolio(parts: MoneyParts, before: number, when: string
     ],
     Math.sign(total),
   );
-  const percent = Math.abs((total / before) * 100).toFixed(1);
+  const percent = Math.abs((total / before) * 100).toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
   return { headline: `${total > 0 ? "Up" : "Down"} ${money(Math.abs(total))} (${percent}%) ${when}, ${main?.text ?? "with no single cause"}.`, cause: main?.cause };
 }

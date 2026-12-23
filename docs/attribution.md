@@ -35,6 +35,14 @@ Partly. ExxonMobil is a large share of the energy fund it's compared with, so th
 
 The true figure is probably in between: an average of a few companies is a rougher picture of a sector than a fund of hundreds. The app uses the fund.
 
+## Adding days up
+
+One day's parts add up to that day's move. Over a longer stretch they don't simply add, because growth multiplies.
+
+An earlier version turned each day into dollars and added those. That goes wrong over years. NVIDIA from June 2018 to December 2026 is up about 21-fold and well ahead of chip stocks, yet it showed the company *losing* its owner $26,000, because the last fall came on a balance twenty times the size of the first gains.
+
+Now each batch of shares has its growth split on a log scale, where parts do add, and is then scaled to the dollars it really made (Carino's linking). Batches are sold oldest first. The parts still come to the exact gain, over any stretch. A test covers a stock that rises 20-fold and then halves.
+
 ## Skill or luck?
 
 "Chance alone would move them that far 76% of the time" compares two things: what your companies added on their own, and how much that part swings from day to day. Every day's own parts are added up across the portfolio first, so companies that move together count as one bet and not several. The total is divided by the size of the daily swings and read off the normal curve.
@@ -74,16 +82,22 @@ An earlier version added up each company's usual swing as if they were all indep
 
 The app replays the past year with today's holdings and splits each day as above. A source's share is how much it moves together with the whole portfolio, divided by the portfolio's own variance, so the shares add up to 100%. The "10% drop" figure is the average of how strongly each stock follows its market, weighted by what it's worth. Exchange rates and cash are left out.
 
+The bound holds for looking again and again from one starting day. It does not hold for a stretch someone dragged out because it looked good, so nothing is judged there. Every dollar put in counts the same, whatever it grew to: weighting days by the balance would let winners pick their own weights.
+
+### Against blind picks
+
+"You against 1,000 blind picks" replaces each of your companies with a random one from a list of 5 to 16 in the same sector fund, for the same money and the same days. Funds are left out. The lists are companies that are well known *today*, so they leave out the ones that failed, and the crowd does better than a real one would have.
+
 ## Dividends and money put in
 
-The portfolio counts dividends, by Yahoo's ex-dividend dates and before tax. Each stock, its market and its sector are split with their dividends put back in, so a payout isn't mistaken for a bad day. They arrive as cash. The index fund it's compared with has its own reinvested. An account saved in the database pays no dividends, so it's compared without them.
+The portfolio counts dividends, by Yahoo's ex-dividend dates and before tax. Each stock, its market and its sector are split with their dividends put back in, so a payout isn't mistaken for a bad day. They arrive as cash. A spin-off is treated as if its shares were sold for cash on the day, since Yahoo gives its value but not which company it was. The index fund it's compared with has its own reinvested. An account saved in the database pays no dividends, so it's compared without them.
 
 An imported file says what was bought, not when money was deposited. The app assumes money went in on the day the cash ran short, and that sales stayed as cash. Percentages are the gain over everything put in.
 
 ## What it can't tell you
 
 - **It describes, it doesn't prove.** The parts show what a stock moved along with, not what caused the move.
-- **Long stretches exaggerate.** Each day's parts are scaled by what the stock was worth that day, so over years the market's part of a stock that has grown tenfold dwarfs what the market did. The chart splits a year at most, and shows the market's own move beside its part.
+- **Parts can be bigger than the move.** A stock that fell 27% while its sector soared can show a company part of −55%. The parts still add up; they just pull in opposite directions.
 - **Habits change.** A company that has just changed its business is still judged by last year's behaviour.
 - **A stock's own page follows its price**, so an ex-dividend day shows a small drop of its own there. Dividends are given beside it.
 - **Some sectors have no fund.** Canadian telecoms are compared with the market alone, and the app says so. Canadian healthcare and consumer companies are compared with worldwide funds.

@@ -58,6 +58,12 @@ describe("readTrades", () => {
     expect(readTrades("Date,Symbol,Action,Quantity\n2025-06-12,VMFXX,Buy,500\n2025-06-12,VTI,Buy,1").rows).toHaveLength(1);
   });
 
+  it("leaves out both halves of a short sale", () => {
+    const file = readTrades("Date,Symbol,Action,Quantity\n2025-06-12,AAPL,Sell Short,5\n2025-06-20,AAPL,Buy to Cover,5\n2025-06-20,SH,YOU BOUGHT PROSHARES SHORT S&P500,3");
+    expect(file.rows).toMatchObject([{ symbol: "SH", trade_type: "BUY" }]);
+    expect(file.shorts).toBe(2);
+  });
+
   it("leaves out orders that never went through, and options", () => {
     const { rows, ignored } = readTrades("Symbol,Side,Status,Filled,Total Qty,Price,Avg Price,Filled Time\nNVDA,Buy,Filled,10,12,145,144.1,06/12/2025 10:00:00 EDT\nNVDA,Buy,Cancelled,0,5,140,,\nAAPL,Sell,Cancelled,5,5,200,200,06/12/2025 10:00:00 EDT");
     expect(rows).toHaveLength(1);

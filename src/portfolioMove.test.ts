@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { splitDays, withDividends, type DailyClose } from "./attribution";
+import { asHeld, splitDays, withDividends, type DailyClose } from "./attribution";
 import { adjustForSplits, depositsFor, settle, STARTING_CASH, tradeProblem, type Trade } from "./ledger";
-import { addParts, holdingHistory, judge, sameMoneyIn, totalOf } from "./portfolioMove";
+import { addParts, holdingHistory, holdingMove, judge, lotsOf, sameMoneyIn, totalOf } from "./portfolioMove";
 
 function wander(seed: number, start: number, size: number, days = 300): DailyClose[] {
   let state = seed;
@@ -106,6 +106,43 @@ describe("ledger", () => {
     expect(before).toMatchObject({ quantity: 400, price: 150 });
     expect(after).toMatchObject({ quantity: 5, price: 160 });
   });
+});
+
+describe("holdingMove", () => {
+  const input = (symbol: "NVDA" | "RY") => ({ trades: trades.filter((t) => t.symbol === symbol), closes: closes[symbol], days: splitDays(closes[symbol], market, symbol === "NVDA" ? chips : undefined), rates: symbol === "NVDA" ? fx : null });
+
+  it("comes to the same total as the days, over any stretch", () => {
+    const paid = [{ date: "2026-08-14", amount: 2.5 }];
+    for (const symbol of ["NVDA", "RY"] as const)
+      for (const [from, to] of [["", "2027-01-01"], ["2026-03-01", "2026-07-01"], ["2026-06-30", "2026-07-01"], ["2026-08-01", "2026-09-15"]]) {
+        const holding = { ...input(symbol), days: splitDays(withDividends(closes[symbol], paid), market), dividends: paid };
+        const days = holdingHistory(holding).filter((day) => day.date > from && day.date <= to);
+        expect(totalOf(holdingMove(holding).between(from, to))).toBeCloseTo(totalOf(addParts(days)), 6);
+      }
+  });
+
+  it("never says a company held back a stock that left its market far behind", () => {
+    // Up 20-fold on its own, then half of it lost with the market flat: ahead by 10 times, however big the last fall was in dollars
+    const flat = Array.from({ length: 700 }, (_, i) => ({ date: new Date(Date.UTC(2024, 0, 1 + i)).toISOString().slice(0, 10), close: 100 * (1 + (i % 2) * 0.004) }));
+    let close = 10;
+    const winner = flat.map(({ date }, i) => ({ date, close: (close *= i < 150 ? 1 + ((i % 3) - 1) * 0.004 : i < 600 ? 20 ** (1 / 450) : 0.5 ** (1 / 100)) }));
+    const bought = winner[150];
+    const holding = { trades: [trade(bought.date, "KO", "BUY", 10, bought.close)], closes: winner, days: splitDays(winner, flat), rates: null };
+    const parts = holdingMove(holding).between("", "2027-01-01");
+    expect(totalOf(parts)).toBeCloseTo(10 * (winner[699].close - bought.close), 6);
+    expect(parts.own).toBeGreaterThan(0.9 * totalOf(parts));
+  });
+
+  it("sells the shares bought first, first", () => {
+    const dates = ["a", "b", "c", "d"].map((_, i) => `2026-02-0${i + 2}`);
+    const list = [trade(dates[0], "KO", "BUY", 10, 1), trade(dates[1], "KO", "BUY", 5, 1), trade(dates[2], "KO", "SELL", 12, 1)];
+    expect(lotsOf(list, dates)).toEqual([{ shares: 10, from: 0, to: 2 }, { shares: 2, from: 1, to: 2 }, { shares: 3, from: 1, to: 3 }]);
+  });
+});
+
+it("asHeld gives back the price before a spin-off, and hands its worth out", () => {
+  const history = { closes: [{ date: "2026-01-05", close: 80 }, { date: "2026-01-06", close: 82 }], dividends: [], spinOffs: [{ date: "2026-01-06", ratio: 1.25 }] };
+  expect(asHeld(history)).toEqual({ closes: [{ date: "2026-01-05", close: 100 }, { date: "2026-01-06", close: 82 }], dividends: [{ date: "2026-01-06", amount: 20 }] });
 });
 
 describe("dividends", () => {

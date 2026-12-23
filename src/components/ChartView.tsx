@@ -1,7 +1,7 @@
 // Price chart: explains the stretch on screen, or any part of it that's selected.
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { companyName, formatPercentChange, formatPrice, formatSignedChange, formatVolume } from "../format";
-import { addUp, standoutDays, type DaySplit } from "../attribution";
+import { addUp, runningParts, standoutDays, type DaySplit } from "../attribution";
 import { fetchPriceChart, formatYahooSymbol, tradingDay, type ChartPoint, type PriceChart, type Timeframe } from "../services/yahooFinance";
 import { linkTo, store } from "../state";
 import type { Stock } from "../stocks";
@@ -23,8 +23,6 @@ const TIMEFRAMES: { value: Timeframe; long: string; when: string }[] = [
 
 /** Timeframes whose points are whole days, so any stretch of them can be explained */
 const EXPLAINABLE: Timeframe[] = ["1M", "6M", "1Y", "5Y"];
-/** Over longer stretches the parts outgrow the move they explain */
-const LONGEST_SPLIT = 255;
 /** Past this many trading days there's too much news to ask about at once */
 const ASKABLE_DAYS = 65;
 const DRAG_START_PX = 6;
@@ -154,30 +152,25 @@ export function ChartView({ stock }: ChartViewProps) {
     return split.days.filter((day) => day.date >= start && (!end || day.date < end));
   };
   const shownDays = useMemo(
-    () => (timeframe === "1D" && split.status === "ready" ? split.days.slice(-1) : timeframe === "5Y" ? [] : daysBetween(0, points.length - 1)),
+    () => (timeframe === "1D" && split.status === "ready" ? split.days.slice(-1) : daysBetween(0, points.length - 1)),
     [split, points, timeframe],
   );
   const explainedDays = useMemo(() => {
     if (!selection || timeframe === "1D" || points.length === 0) return shownDays;
     if (timeframe === "5D") return split.status === "ready" ? split.days.filter((day) => day.date === dayOf(points[selection.to])) : [];
-    const days = selection.from === selection.to ? daysBetween(selection.from, selection.to) : daysBetween(selection.from + 1, selection.to);
-    return days.length <= LONGEST_SPLIT ? days : [];
+    return selection.from === selection.to ? daysBetween(selection.from, selection.to) : daysBetween(selection.from + 1, selection.to);
   }, [selection, shownDays]);
 
   // Where the price would be if only the market and its sector had moved it
   const expected = useMemo(() => {
     if (!canExplain || shownDays.length === 0) return [];
-    let price = baselinePrice;
-    let actual = baselinePrice;
+    const running = runningParts(shownDays);
     let next = 0;
     return points.map((_, i) => {
       const end = points[i + 1] && dayOf(points[i + 1]);
-      for (; next < shownDays.length && (!end || shownDays[next].date < end); next++) {
-        // Each day counts by the real price going into it, as in addUp, so the line ends where the bars say
-        price += actual * (shownDays[next].market + shownDays[next].sector);
-        actual *= 1 + shownDays[next].total;
-      }
-      return price;
+      while (next < running.length && (!end || shownDays[next].date < end)) next++;
+      const sum = running[next - 1];
+      return sum ? baselinePrice * (1 + sum.market + sum.sector) : baselinePrice;
     });
   }, [shownDays, points, baselinePrice, canExplain]);
   const standouts = useMemo(
@@ -242,8 +235,8 @@ export function ChartView({ stock }: ChartViewProps) {
       if (pt.price > max) max = pt.price;
     }
     const [lowest, highest] = [min, max];
-    // In the 1D view, keep the previous-close baseline inside the scale
-    if (timeframe === "1D" && chartData?.startingClose) {
+    // Every change is measured from this price, so it has to be on the chart
+    if (chartData?.startingClose) {
       min = Math.min(min, chartData.startingClose);
       max = Math.max(max, chartData.startingClose);
     }
@@ -351,7 +344,7 @@ export function ChartView({ stock }: ChartViewProps) {
   const hoveredPoint = hoveredIndex !== null ? points[hoveredIndex] ?? null : null;
   const hovered = hoveredPoint && hoveredIndex !== null ? { x: scaleX(hoveredIndex), y: scaleY(hoveredPoint.price) } : null;
   const selected = selection && selectedPoint ? { x: scaleX(selection.to), y: scaleY(selectedPoint.price) } : null;
-  const prevCloseY = timeframe === "1D" && chartData?.startingClose ? scaleY(chartData.startingClose) : null;
+  const prevCloseY = chartData?.startingClose ? scaleY(chartData.startingClose) : null;
 
   // Picking a stretch changes the numbers above, not the line's own direction
   const isUp = (points[points.length - 1]?.price ?? 0) >= baselinePrice;
@@ -385,7 +378,7 @@ export function ChartView({ stock }: ChartViewProps) {
 
   const summary =
     points.length > 1
-      ? `${stock.symbol} over ${timeframeLong}: from ${formatPrice(points[0].price)} to ${formatPrice(
+      ? `${stock.symbol} over ${timeframeLong}: from ${formatPrice(baselinePrice)} to ${formatPrice(
           points[points.length - 1].price
         )} ${currency}, ranging ${formatPrice(minPrice)} to ${formatPrice(maxPrice)}. Use the arrow keys to read individual points.`
       : "";
@@ -480,7 +473,6 @@ export function ChartView({ stock }: ChartViewProps) {
       {split.status === "too-new" && canExplain && (
         <p class="shrink-0 pb-4 text-sm text-ink-muted">{companyName(stock.name)} hasn’t traded for a year yet, so its moves can’t be split.</p>
       )}
-      {timeframe === "5Y" && explainedDays.length === 0 && <p class="shrink-0 pb-4 text-sm text-ink-muted">Drag across up to a year of the chart to see why it moved.</p>}
       {!selection && timeframe === "1D" && (
         <div class="shrink-0 pb-4 empty:hidden">
           <Headlines yahooSymbol={formatYahooSymbol(stock.symbol, stock.sector, stock.currency)} company={companyName(stock.name)} />

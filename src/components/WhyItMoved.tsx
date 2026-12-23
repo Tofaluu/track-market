@@ -24,7 +24,7 @@ export function WhyItMoved({ days, company, benchmarks, when, dividends = 0, new
   const { detail, ...said } = explainMove(split, company, benchmarks, when);
 
   const isExaggerated = days.length > 20 && Math.max(Math.abs(split.market), Math.abs(split.sector), Math.abs(split.own)) > 1.3 * Math.abs(split.total);
-  const withoutCompany = days.reduce((worth, day) => worth * (1 + day.market + day.sector), 1) - 1;
+  const withoutCompany = split.market + split.sector;
 
   return (
     <section aria-label="Why it moved" class="shrink-0 pb-4">
@@ -32,7 +32,7 @@ export function WhyItMoved({ days, company, benchmarks, when, dividends = 0, new
         <Headline said={said} />
       </p>
       <p class="text-sm leading-relaxed text-ink-muted">
-        {isExaggerated && `Following only its market${benchmarks.sector ? " and sector" : ""}, it would have ${withoutCompany < 0 ? "fallen" : "risen"} ${Math.abs(withoutCompany * 100).toFixed(1)}%. `}
+        {isExaggerated && `With only its market${benchmarks.sector ? " and sector" : ""}, it would have ${withoutCompany < 0 ? "fallen" : "risen"} ${Math.abs(withoutCompany * 100).toFixed(1)}%. `}
         {detail} {dividends >= 0.0005 && `Dividends added ${(dividends * 100).toFixed(1)}% on top. `}
         {newsLink && (
           <a href={newsLink} target="_blank" rel="noreferrer" class="whitespace-nowrap text-ink underline decoration-ink-faint underline-offset-[3px] hover:decoration-ink">
@@ -58,7 +58,7 @@ export function WhyItMoved({ days, company, benchmarks, when, dividends = 0, new
       <p class="mt-3 text-xs text-ink-subtle">{describeFollowing(split, company, benchmarks)} Compared with {[benchmarks.market.symbol, benchmarks.sector?.symbol].filter(Boolean).join(" and ")}.
         {!benchmarks.sector && ` There’s no fund for its sector, so anything the whole sector did counts as ${company} itself.`}
         {isExaggerated && (
-          <> Each day counts by the price going into it, so over a long stretch one part can be bigger than the whole move.</>
+          <> Parts can pull against each other, so one can be bigger than the whole move.</>
         )}
       </p>
       {children}

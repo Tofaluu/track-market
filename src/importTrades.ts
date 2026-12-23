@@ -77,6 +77,9 @@ function dateIn(cell: string, dayFirst: boolean): string | null {
   return date.getUTCMonth() === month - 1 && year > 1980 ? date.toISOString().slice(0, 10) : null;
 }
 
+/** Selling borrowed shares, and buying them back. */
+const SHORT = /\b(sell short|sold short|short sell|short sale|buy to cover|bought to cover|cover short|sell to open|buy to close)\b/i;
+
 /** Whichever word comes first decides, so a sale of "HUBBELL INC CLASS B" stays a sale. */
 function sideOf(action: string): Trade["trade_type"] | null {
   if (/^(b|bot)$/i.test(action)) return "BUY";
@@ -86,7 +89,7 @@ function sideOf(action: string): Trade["trade_type"] | null {
 }
 
 /** Picks the trades out of a broker's file. Throws a readable message when it isn't one. */
-export function readTrades(text: string): { rows: ImportRow[]; ignored: number } {
+export function readTrades(text: string): { rows: ImportRow[]; ignored: number; shorts: number } {
   const { rows: cells, separator } = cellsOf(text.replace(/^\uFEFF/, ""));
   const find = (header: string[], column: Column) => {
     const names = header.map(squash);
@@ -113,8 +116,13 @@ export function readTrades(text: string): { rows: ImportRow[]; ignored: number }
   const detail = ["order", "trade", "execution"].find((name) => details.includes(name));
 
   const dayFirst = body.some((row) => Number(NUMERIC_DATE.exec(row[at.date] ?? "")?.[1]) > 12);
+  let shorts = 0;
   const rows = body.flatMap((row, i): ImportRow[] => {
     if (detail && details[i] !== detail) return [];
+    if (actionColumns.some((at) => SHORT.test((row[at] ?? "").replace(/_/g, " ")))) {
+      shorts++;
+      return [];
+    }
     const cell = (column: Column) => row[at[column]] ?? "";
     const number = (column: Column) => numberIn(cell(column), separator === ";");
     if (/cancel|reject|expired|pending|fail/i.test(cell("status")) || (cell("kind") && !/^(stocks?|stk|equity|etf)$/i.test(cell("kind")))) return [];
@@ -132,7 +140,7 @@ export function readTrades(text: string): { rows: ImportRow[]; ignored: number }
     return [{ date, symbol, trade_type, quantity, price: price > 0 ? price : amount > 0 ? amount / quantity : undefined, currency }];
   });
   if (rows.length === 0) throw new Error("No buys or sells were found in that file.");
-  return { rows, ignored: cells.length - headerAt - 1 - rows.length };
+  return { rows, ignored: cells.length - headerAt - 1 - rows.length - shorts, shorts };
 }
 
 const OLDEST_YEARS = 9;
@@ -143,7 +151,7 @@ function closeOn(history: History, date: string): { date: string; price: number 
   if (history.closes.length === 0 || date < history.closes[0].date) return null;
   const day = history.closes.reduce((found, close) => (close.date <= date ? close : found), history.closes[0]);
   // Yahoo restates old prices in today's shares, so undo that
-  const ratio = history.splits.filter((split) => split.date > day.date).reduce((product, split) => product * split.ratio, 1);
+  const ratio = [...history.splits, ...history.spinOffs].filter((split) => split.date > day.date).reduce((product, split) => product * split.ratio, 1);
   return { date: day.date, price: day.close * ratio };
 }
 

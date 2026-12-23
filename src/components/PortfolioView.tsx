@@ -9,6 +9,7 @@ import { formatYahooSymbol, tradingDay } from "../services/yahooFinance";
 import { store } from "../state";
 import { Breakdown, Headline, type BreakdownRow } from "./Breakdown";
 import { Exposure } from "./Exposure";
+import { RandomPickers } from "./RandomPickers";
 import { Headlines } from "./Headlines";
 import { HowItWorks } from "./HowItWorks";
 import { toHash } from "../shared";
@@ -137,16 +138,16 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
   const total = values[endIndex] - invested;
 
   const rows = holdings
-    .map(({ stock, history }) => {
+    .map(({ stock, history, between, bets }) => {
       const days = history.filter((day) => day.date > startDate && day.date <= endDate);
-      const parts = addParts(days);
+      const parts = between(startDate, endDate);
       const latest = history[history.length - 1];
       const openedWith = history.reduce((worth, day) => (day.date <= startDate ? day.worth : worth), 0);
       const bought = store.trades.value.reduce(
         (sum, trade) => (trade.symbol === stock.symbol && trade.trade_type === "BUY" && dayOfTrade(trade) > startDate && (dayOfTrade(trade) <= endDate || endIndex === last) ? sum + trade.quantity * trade.price : sum),
         0,
       );
-      return { invested: openedWith + bought, stock, days, parts, total: totalOf(parts), worth: latest.worth, latest };
+      return { invested: openedWith + bought, stock, days, bets, parts, total: totalOf(parts), worth: latest.worth, latest };
     })
     .filter((row) => row.worth > 0 || Math.abs(row.total) > 0.005)
     .sort((a, b) => Math.abs(b.total) - Math.abs(a.total));
@@ -157,9 +158,10 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
   const versus = yardstick.length > 0 ? total - (yardstick[endIndex] - putIn - (startIndex < 0 ? start : yardstick[startIndex])) : null;
 
   const otherCurrency = store.currency.value === "CAD" ? "US dollar" : "Canadian dollar";
+  const hasNarrowFund = holdings.some((holding) => !holding.isCompany && !holding.isBroadFund);
   const breakdown: BreakdownRow[] = [
     { name: "The market", part: parts.market, cause: "market" },
-    { name: "Sectors", part: parts.sector, cause: "sector" },
+    { name: hasNarrowFund ? "Sectors and other funds" : "Sectors", part: parts.sector, cause: "sector" },
     { name: "The companies themselves", part: parts.own, cause: "company" },
     { name: otherCurrency, part: parts.currency },
     { name: "Timing of trades", part: parts.timing },
@@ -168,7 +170,11 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
   const shownParts = breakdown.filter((row) => row.cause || Math.abs(row.part) >= 0.5);
 
   const unusual = rows.filter((row) => row.worth > 0 && row.latest.date === dates[last] && row.latest.strays >= 2).slice(0, 3);
-  const verdict = endIndex - startIndex >= MONTH_DAYS ? judge(rows.flatMap((row) => row.days)) : null;
+  const isWhole = startIndex < 0 && endIndex === last;
+  // Any record has a lucky stretch in it, so a stretch someone chose says nothing about luck
+  const verdict = isWhole && last >= MONTH_DAYS ? judge(rows.flatMap((row) => row.bets)) : null;
+  const isClear = verdict !== null && verdict.isClear && verdict.isAhead === parts.own > 0;
+  const spunOff = holdings.some((holding) => holding.hasSpinOff);
   const dividends = rows.reduce((sum, row) => sum + row.days.reduce((paid, day) => paid + day.dividends, 0), 0);
   const chartFrom = period === "month" && !isRange ? Math.max(0, startIndex) : 0;
 
@@ -251,7 +257,7 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
         {versus !== null && Math.abs(versus) >= 1 && (
           <p class="mt-3 text-sm text-ink-muted">
             {formatMoney(Math.abs(versus))} {versus > 0 ? "better" : "worse"} than the same money in {yardstickName}, one fund that holds the whole world’s stocks.
-            {dividends >= 1 && ` Includes ${formatMoney(dividends)} in dividends.`}
+            {dividends >= 1 && ` Includes ${formatMoney(dividends)} in dividends${spunOff ? " and spin-offs" : ""}.`}
           </p>
         )}
         <div class="mt-5">
@@ -272,11 +278,14 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
         )}
         {verdict !== null && Math.abs(parts.own) >= 1 && (
           <p class="mt-5 max-w-prose text-sm leading-relaxed text-ink-muted">
-            <strong class="font-semibold text-ink">{verdict.isClear ? "Hard to put down to luck." : parts.own < 0 ? "Could just be bad luck." : "Too early to call it skill."}</strong> The
+            <strong class="font-semibold text-ink">{isClear ? "Hard to put down to luck." : parts.own < 0 ? "Could just be bad luck." : "Too early to call it skill."}</strong> The
             companies you picked {parts.own > 0 ? "added" : "cost you"} {formatMoney(Math.abs(parts.own))} beyond their markets and sectors. Chance alone would move them that far{" "}
             {verdict.chance < 0.01 ? "less than 1%" : `about ${Math.round(verdict.chance * 100)}%`} of the time.
-            {!verdict.isClear && ` At this pace it would take ${verdict.yearsToTell === null ? `more than ${MOST_YEARS} years` : `about ${yearsLabel(verdict.yearsToTell)} more`} to tell.`}
+            {!isClear && ` At this pace it would take ${verdict.yearsToTell === null ? `more than ${MOST_YEARS} years` : `about ${yearsLabel(verdict.yearsToTell)} more`} to tell.`}
           </p>
+        )}
+        {isRange && endIndex - startIndex >= MONTH_DAYS && (
+          <p class="mt-5 text-sm text-ink-muted">Skill or luck is only judged since the start. Any record has a lucky stretch in it.</p>
         )}
         <button type="button" onClick={() => void copyLink()} class={`${btn.secondary} ${size.sm} mt-4`}>
           Share without amounts
@@ -307,6 +316,7 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
         </section>
       )}
 
+      <RandomPickers moves={moves} />
       <Exposure holdings={holdings} />
       <Holdings rows={rows} accountValue={values[last]} otherCurrency={otherCurrency} />
       <TradeHistory holdings={holdings} />
