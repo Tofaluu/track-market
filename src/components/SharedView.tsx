@@ -2,7 +2,7 @@
 import { explainShared, type SharedMove } from "../shared";
 import { formatPart } from "../explainMove";
 import { store } from "../state";
-import { Breakdown, type BreakdownRow } from "./Breakdown";
+import { Breakdown, Headline, type BreakdownRow } from "./Breakdown";
 import { dayLabel } from "./PortfolioChart";
 import { btn, label, size } from "./ui";
 
@@ -20,7 +20,7 @@ export function SharedView({ move }: { move: SharedMove }) {
     <div class="h-full overflow-y-auto">
       <div class="mx-auto max-w-2xl px-4 py-10 sm:px-6 sm:py-16">
         <h2 class={label}>{isSample ? "A sample portfolio" : "A shared portfolio"}</h2>
-        <p class="mt-3 text-2xl leading-snug font-semibold tracking-[-0.01em] text-balance text-ink">{explainShared(move, when)}</p>
+        <p class="mt-3 text-3xl leading-tight font-semibold tracking-[-0.02em] sm:text-4xl sm:leading-[1.18] text-balance text-ink"><Headline said={explainShared(move, when)} /></p>
         {versus !== null && Math.abs(versus) >= 0.0005 && (
           <p class="mt-2 text-sm text-ink-muted">
             {formatPart(Math.abs(versus)).slice(1)} {versus > 0 ? "better" : "worse"} than the same money in {yardstick}, one fund that holds the whole world’s stocks.

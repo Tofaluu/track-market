@@ -82,7 +82,7 @@ test("any listed company can be found, added, removed and brought back", async (
 test("dragging across the chart explains just that stretch", async ({ page }) => {
   await openApp(page, "/#/NVDA");
   const why = page.getByRole("region", { name: "Why it moved" });
-  await expect(why).toContainText("Down 20.0% today, mostly NVIDIA itself. NVIDIA’s own part is far bigger than usual");
+  await expect(why).toContainText("Down 20.0% today, mostly NVIDIA itself.NVIDIA’s own part is far bigger than usual");
   await page.getByRole("button", { name: "6M", exact: true }).click();
   await expect(why).toContainText("over the past 6 months");
 
@@ -119,7 +119,7 @@ test("a copied link opens on the same explanation", async ({ page, context }) =>
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await openApp(page, "/#/NVDA");
   await page.getByRole("button", { name: "6M", exact: true }).click();
-  const headline = page.getByRole("region", { name: "Why it moved" }).locator("strong").first();
+  const headline = page.getByRole("region", { name: "Why it moved" }).locator("p").first();
   await expect(headline).toContainText("over the past 6 months");
   await drag(page, 0.3, 0.5);
   await expect(headline).toContainText("from");
@@ -147,7 +147,7 @@ test("a broker's file becomes a portfolio, and the sample can be brought back", 
   const holdings = page.getByRole("region", { name: "Holdings" });
   await expect(holdings.getByRole("row", { name: /NVDA/ })).toContainText("$1,680.00");
   await expect(holdings.getByRole("row", { name: /KO/ })).toContainText("2.5 shares");
-  await expect(holdings.getByRole("row", { name: /Cash/ })).toContainText("$0.00");
+  await expect(holdings.getByRole("row", { name: /Cash/ })).toContainText("$1.76"); // Coca-Cola's dividend on 2.5 shares
   await page.getByRole("button", { name: "Since start" }).click();
   await expect(page.getByText(/Chance alone would move them that far/)).toBeVisible();
 
@@ -264,4 +264,47 @@ test("a portfolio can be shared as percentages alone", async ({ page, context })
   await page.getByRole("button", { name: "See your own" }).click();
   await expect(page.getByRole("region", { name: "Holdings" })).toBeVisible();
   expect(page.url()).not.toContain("shared");
+});
+
+test("dragging across the portfolio's chart explains that stretch", async ({ page }) => {
+  await openApp(page);
+  const why = page.getByRole("region", { name: "Why it moved" });
+  await expect(why).toContainText("since Jun 23");
+  const chart = page.getByRole("group", { name: /Account value over time/ });
+  await chart.scrollIntoViewIfNeeded();
+  const box = (await chart.boundingBox())!;
+  await page.mouse.move(box.x + box.width * 0.3, box.y + 80);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.6, box.y + 80, { steps: 5 });
+  await page.mouse.up();
+  await expect(why).toContainText(/(Up|Down) \$[\d,.]+ \([\d.]+%\) from \w+ \d+ to \w+ \d+/);
+  const said = await why.getByText(/^(Up|Down) /).innerText();
+  const parts = await partsIn(why);
+  expect(Math.abs(Math.abs(parts.reduce((sum, part) => sum + part, 0)) - dollars(said.match(/\$[\d,.]+/)![0]))).toBeLessThan(0.6);
+
+  await page.getByRole("button", { name: "Back to the whole period" }).click();
+  await expect(why).toContainText("since Jun 23");
+  await chart.focus();
+  await page.keyboard.press("Shift+ArrowLeft");
+  await expect(why).toContainText(/from \w+ \d+ to Dec 22/);
+});
+
+test("dividends count, and trades can be saved to a file", async ({ page }) => {
+  await openApp(page);
+  await page.getByRole("button", { name: "Import my trades" }).click();
+  await page.getByLabel("Trades as CSV").fill("Date,Symbol,Action,Quantity,Price,Currency\n2026-10-01,KO,Buy,100,95,USD");
+  await page.getByRole("button", { name: "Read trades" }).click();
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  await page.getByRole("button", { name: "USD", exact: true }).click();
+  await page.getByRole("button", { name: "Since start" }).click();
+  // 100 shares went from $95 to $101 and paid 50 cents each
+  await expect(page.getByText(/^Up \$650\.00 \(6\.8%\)/)).toBeVisible();
+  await expect(page.getByText(/Includes \$50\.00 in dividends/)).toBeVisible();
+  await expect(page.getByRole("row", { name: /Cash/ })).toContainText("$50.00");
+
+  const [file] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Save trades as CSV" }).click()]);
+  const stream = await file.createReadStream();
+  let text = "";
+  for await (const chunk of stream) text += chunk;
+  expect(text).toBe("Date,Symbol,Action,Quantity,Price,Currency\n2026-10-01,KO,Buy,100,95,USD");
 });

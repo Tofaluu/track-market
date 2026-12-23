@@ -45,6 +45,19 @@ describe("readTrades", () => {
     expect(first("Date,Activity,Symbol,Symbol Description,Quantity,Price,Settlement Date,Account,Value,Currency\n\"June 12, 2025\",Buy,.VFV,VANGUARD S&P 500,10,150,\"June 13, 2025\",1,-1500,CAD")).toMatchObject({ date: "2025-06-12", symbol: "VFV", currency: "CAD" });
   });
 
+  it("counts an Interactive Brokers order once, not again for the lots it closed", () => {
+    const header = "Trades,Header,DataDiscriminator,Asset Category,Currency,Symbol,Date/Time,Quantity,T. Price";
+    const row = (kind: string, quantity: number) => `Trades,Data,${kind},Stocks,USD,AAPL,"2025-06-12, 10:01:02",${quantity},200`;
+    expect(readTrades([header, row("Order", 10), row("Trade", 10), row("Order", -5), row("ClosedLot", 5)].join("\n")).rows.map((r) => [r.trade_type, r.quantity])).toEqual([["BUY", 10], ["SELL", 5]]);
+  });
+
+  it("reads tastytrade and Trading 212, and leaves out cash sweeps and other currencies", () => {
+    expect(first("Date,Type,Sub Type,Action,Symbol,Instrument Type,Description,Value,Quantity,Average Price\n2025-06-12T10:01:02-0400,Trade,Buy to Open,BUY_TO_OPEN,NVDA,Equity,Bought 10 NVDA,-1441,10,-144.10")).toMatchObject({ trade_type: "BUY", price: 144.1 });
+    const t212 = "Action,Time,ISIN,Ticker,Name,No. of shares,Price / share,Currency (Price / share)\nMarket buy,2025-06-12 14:01:02,US67066G1040,NVDA,Nvidia,2.5,144.10,USD\nMarket sell,2025-06-13 14:01:02,GB00BH4HKS39,VOD,Vodafone,10,75.1,GBX";
+    expect(readTrades(t212).rows).toMatchObject([{ symbol: "NVDA", quantity: 2.5, price: 144.1, currency: "USD" }]);
+    expect(readTrades("Date,Symbol,Action,Quantity\n2025-06-12,VMFXX,Buy,500\n2025-06-12,VTI,Buy,1").rows).toHaveLength(1);
+  });
+
   it("leaves out orders that never went through, and options", () => {
     const { rows, ignored } = readTrades("Symbol,Side,Status,Filled,Total Qty,Price,Avg Price,Filled Time\nNVDA,Buy,Filled,10,12,145,144.1,06/12/2025 10:00:00 EDT\nNVDA,Buy,Cancelled,0,5,140,,\nAAPL,Sell,Cancelled,5,5,200,200,06/12/2025 10:00:00 EDT");
     expect(rows).toHaveLength(1);

@@ -58,19 +58,42 @@ export function adjustForSplits<T extends Trade>(trades: T[], splits: Record<str
   });
 }
 
+/** Money that arrives in the account on a day, in its currency. */
+export type Payment = { date: string; amount: number };
+
+/** What had to be put in, and when, for the cash to cover every trade: each day's shortfall, on that day. */
+export function depositsFor(trades: Trade[], paid: Payment[]): Payment[] {
+  const flows = new Map<string, number>();
+  const add = (date: string, amount: number) => flows.set(date, (flows.get(date) ?? 0) + amount);
+  for (const trade of trades) add(dayOfTrade(trade), -signedShares(trade) * trade.price);
+  for (const { date, amount } of paid) add(date, amount);
+  let cash = 0;
+  return [...flows.keys()].sort().flatMap((date) => {
+    cash += flows.get(date)!;
+    if (cash > -0.005) return [];
+    const amount = -cash;
+    cash = 0;
+    return [{ date, amount }];
+  });
+}
+
 /** The lowest the cash gets, which a trade placed in the past can push below zero long before today. */
-export function lowestCash(trades: Trade[], startingCash = STARTING_CASH): number {
+export function lowestCash(trades: Trade[], startingCash = STARTING_CASH, paid: Payment[] = []): number {
   let cash = startingCash;
-  return inOrder(trades).reduce((lowest, trade) => Math.min(lowest, (cash -= signedShares(trade) * trade.price)), startingCash);
+  let next = 0;
+  return inOrder(trades).reduce((lowest, trade) => {
+    for (; next < paid.length && paid[next].date <= dayOfTrade(trade); next++) cash += paid[next].amount;
+    return Math.min(lowest, (cash -= signedShares(trade) * trade.price));
+  }, startingCash);
 }
 
 /** Why a trade can't go through, or null when it can. */
-export function tradeProblem(trades: Trade[], trade: Trade, startingCash = STARTING_CASH): string | null {
+export function tradeProblem(trades: Trade[], trade: Trade, startingCash = STARTING_CASH, paid: Payment[] = []): string | null {
   if (!(trade.quantity > 0)) return "Enter how many shares.";
   if (!(trade.price > 0)) return "There’s no price for this stock yet.";
   const isPast = trades.some((other) => other.created_at > trade.created_at);
   if (trade.trade_type === "BUY") {
-    if (lowestCash([...trades, trade], startingCash) >= -0.005) return null;
+    if (lowestCash([...trades, trade], startingCash, paid) >= -0.005) return null;
     return isPast ? "That’s more than your cash covered then, counting what you bought later." : "That’s more than your cash covers.";
   }
   let owned = 0;

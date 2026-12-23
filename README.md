@@ -11,13 +11,13 @@
 
 ## What it does
 
-- **Explains your portfolio.** Each day, month or since you started: how much was the market, your sectors, your companies, and the US dollar. The parts add up to the change in your account, to the cent. A dashed line shows the same money in one world index fund.
+- **Explains your portfolio.** Each day, month or since you started: how much was the market, your sectors, your companies, and the US dollar. The parts add up to the change in your account, to the cent, dividends included. Drag across the chart to explain any stretch of it. A dashed line shows the same money in one world index fund.
 - **Explains any stretch of a chart.** Drag across a drop and see what caused it. The blue line is the market and sector alone, the shaded gap is what the company did itself, and circles mark its unusual days.
 - **Points to the news only when there is some to find.** When a company moves far more than it usually does on its own, its recent headlines appear beside it.
-- **Tells skill from luck.** Your picks added $2,000 beyond their markets and sectors. Chance alone would do that 76% of the time, and it says so.
+- **Tells skill from luck.** Your picks added $2,000 beyond their markets and sectors. Chance alone would do that 76% of the time, and it says so, along with how many more years it would take to tell. It holds up even if you check every day.
 - **Shows what you're really betting on.** Six stocks can still be one bet. It works out how much of your daily swings come from the market, each sector and each company, and what a 10% market drop would usually do to you.
 - **Follows up on every trade.** What each stock did after you bought or sold it, and how much of that was the company.
-- **Works on your real trades.** Import the CSV your broker exports, in US or Canadian dollars. Stock splits are handled, and every price is checked against what the stock really traded at that day, which also tells AT&T from Telus. The file stays in your browser. Or practise with $100,000, buying today or on any past date.
+- **Works on your real trades.** Import the CSV your broker exports, in US or Canadian dollars. Stock splits are handled, and every price is checked against what the stock really traded at that day, which also tells AT&T from Telus. Money goes in on the days your trades needed it. The file stays in your browser. Or practise with $100,000, buying today or on any past date.
 - **Links to an explanation.** Copy a link to any stretch of a chart, and it opens on the same days with the same split.
 - **Shares a portfolio without giving it away.** The link holds percentages only: no amounts, no stock names, and nothing is stored on a server.
 - **Asks one good question.** With your own free Gemini key, ask what happened over the days on screen. The prompt contains the exact split, so the answer explains only the company's own part, with links to its sources.
@@ -36,7 +36,9 @@ Each day is judged only by the 250 trading days before it. Over 76 companies and
 
 Big companies are part of their own sector fund, which flatters that last number. Comparing each company only with *other* companies in its sector gives 31% instead of 43%: still more than twice what the market explains alone. It does poorly for companies that go their own way (GameStop 1%).
 
-The luck figure is checked by picking stocks blindly, thousands of times. Results it calls rarer than 1 in 20 came up 4% to 6% of the time, as they should. For six stocks from a single sector it was as high as 9%, so it's a little too quick to see skill there. [docs/attribution.md](docs/attribution.md) covers the method and what it can't tell you, and `npx vite-node scripts/check-attribution.ts` reruns the check on current prices.
+The luck figure is checked by picking stocks blindly, thousands of times. Results it calls rarer than 1 in 20 came up 4% to 6% of the time, as they should. For six stocks from a single sector it was as high as 9%, so it's a little too quick to see skill there.
+
+A figure like that still fools anyone who keeps looking: someone picking blindly and checking daily would see it dip under 5% at some point in a year 28% to 47% of the time. So the verdict uses a stricter bound that holds for every day at once, and wrongly called luck skill (or the lack of it) for 0.5% to 2.3% of them. [docs/attribution.md](docs/attribution.md) covers the method and what it can't tell you, and `npx vite-node scripts/check-attribution.ts` reruns the check on current prices.
 
 ## How it works
 

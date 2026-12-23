@@ -35,15 +35,16 @@ function cellsOf(text: string): { rows: string[][]; separator: string } {
 
 // What brokers call each column. Where a file has several, the name listed first wins.
 const COLUMNS = {
-  date: ["trade date", "transaction date", "date/time", "filled time", "run date", "activity date", "execution date", "date", "settlement date"],
+  date: ["trade date", "transaction date", "date/time", "filled time", "run date", "activity date", "execution date", "date", "time", "settlement date"],
   symbol: ["symbol", "ticker", "instrument", "stock"],
   action: ["action", "buy/sell", "side", "trans code", "transaction type", "activity sub type", "activity type", "activity", "type", "transaction"],
-  quantity: ["filled", "filled qty", "filled quantity", "quantity", "qty", "shares", "units"],
-  price: ["avg price", "average price", "fill price", "t. price", "trade price", "unit price", "price per share", "price ($)", "price", "share price"],
-  currency: ["price currency", "currency primary", "currency"],
+  quantity: ["filled", "filled qty", "filled quantity", "quantity", "qty", "shares", "no. of shares", "units"],
+  price: ["avg price", "average price", "fill price", "t. price", "trade price", "unit price", "price per share", "price / share", "price ($)", "price", "share price"],
+  currency: ["price currency", "currency (price / share)", "currency primary", "currency"],
   amount: ["net amount", "net cash amount", "amount ($)", "amount", "gross amount", "proceeds", "total amount", "value"],
   status: ["status"],
-  kind: ["asset category", "asset class"],
+  kind: ["asset category", "asset class", "instrument type"],
+  detail: ["data discriminator", "level of detail"],
 };
 type Column = keyof typeof COLUMNS;
 /** So "Trade Date", "trade_date" and "TradeDate" are one name */
@@ -80,7 +81,7 @@ function dateIn(cell: string, dayFirst: boolean): string | null {
 function sideOf(action: string): Trade["trade_type"] | null {
   if (/^(b|bot)$/i.test(action)) return "BUY";
   if (/^(s|sld)$/i.test(action)) return "SELL";
-  const word = /\b(buy|bought|purchased?|reinvest shares|reinvestment|sell|sold|sale)\b/i.exec(action)?.[1];
+  const word = /\b(buy|bought|purchased?|reinvest shares|reinvestment|sell|sold|sale)\b/i.exec(action.replace(/_/g, " "))?.[1];
   return word ? (/^s/i.test(word) ? "SELL" : "BUY") : null;
 }
 
@@ -107,8 +108,13 @@ export function readTrades(text: string): { rows: ImportRow[]; ignored: number }
   const isSigned = actionColumns.length === 0 && body.some((row) => numberIn(row[at.quantity]) < 0);
   if (actionColumns.length === 0 && !isSigned && !isStatement) throw new Error("That file has no Action column saying which trades are buys and sells.");
 
+  // Interactive Brokers can list an order, the trades that filled it and the lots it closed, which are all the same shares
+  const details = body.map((row) => squash(row[at.detail] ?? ""));
+  const detail = ["order", "trade", "execution"].find((name) => details.includes(name));
+
   const dayFirst = body.some((row) => Number(NUMERIC_DATE.exec(row[at.date] ?? "")?.[1]) > 12);
-  const rows = body.flatMap((row): ImportRow[] => {
+  const rows = body.flatMap((row, i): ImportRow[] => {
+    if (detail && details[i] !== detail) return [];
     const cell = (column: Column) => row[at[column]] ?? "";
     const number = (column: Column) => numberIn(cell(column), separator === ";");
     if (/cancel|reject|expired|pending|fail/i.test(cell("status")) || (cell("kind") && !/^(stocks?|stk|equity|etf)$/i.test(cell("kind")))) return [];
@@ -117,6 +123,9 @@ export function readTrades(text: string): { rows: ImportRow[]; ignored: number }
     const date = dateIn(cell("date"), dayFirst);
     const symbol = cell("symbol").toUpperCase().replace(/^(TSX|TSE|NYSE|NASDAQ):/, "").replace(/^\./, "").replace(/[ /]/, ".");
     if (!trade_type || !date || !(quantity > 0) || !/^[A-Z0-9.^-]{1,12}$/.test(symbol)) return [];
+    // Money-market funds are where brokers park cash, not something anyone picked
+    if (/^[A-Z]{3}XX$/.test(symbol)) return [];
+    if (/^[A-Z]{3}$/i.test(cell("currency")) && !/^(CAD|USD)$/i.test(cell("currency"))) return [];
     const price = Math.abs(number("price"));
     const amount = Math.abs(number("amount"));
     const currency = /\b(CAD|USD)\b/i.exec(cell("currency"))?.[1].toUpperCase() as Currency | undefined;

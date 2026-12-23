@@ -3,6 +3,21 @@
 
 export type DailyClose = { date: string; close: number };
 
+/** What a share would be worth with every dividend put back into it, starting from its first close. */
+export function withDividends(closes: DailyClose[], dividends: { date: string; amount: number }[]): DailyClose[] {
+  if (dividends.length === 0) return closes;
+  let next = dividends.findIndex((paid) => paid.date > closes[0]?.date);
+  if (next < 0) return closes;
+  let worth = closes[0].close;
+  return closes.map((day, i) => {
+    if (i === 0) return day;
+    let paid = 0;
+    for (; next < dividends.length && dividends[next].date <= day.date; next++) paid += dividends[next].amount;
+    worth *= (day.close + paid) / closes[i - 1].close;
+    return { date: day.date, close: worth };
+  });
+}
+
 /** Fractions of the starting price, so 0.02 is +2%. The three parts add up to `total`. */
 export type Split = { total: number; market: number; sector: number; own: number };
 

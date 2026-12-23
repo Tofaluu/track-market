@@ -19,7 +19,7 @@ it("reads back what it wrote", () => {
 });
 
 it("says what moved the portfolio without amounts", () => {
-  expect(explainShared(move, "from Jun 24 to Dec 22")).toBe("Down 5.4% from Jun 24 to Dec 22, mostly the companies themselves.");
+  expect(explainShared(move, "from Jun 24 to Dec 22").headline).toBe("Down 5.4% from Jun 24 to Dec 22, mostly the companies themselves.");
 });
 
 it("turns down links that aren't whole or can't be true", () => {

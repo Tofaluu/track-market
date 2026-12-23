@@ -2,7 +2,7 @@
 import { useState } from "preact/hooks";
 import { addUp } from "../attribution";
 import { formatPart } from "../explainMove";
-import { companyName, formatPrice } from "../format";
+import { companyName, formatMoney, formatPrice } from "../format";
 import { dayOfTrade, inOrder, type Trade } from "../ledger";
 import type { HoldingMoves, PortfolioMoves } from "../portfolio";
 import { store } from "../state";
@@ -14,12 +14,15 @@ const FIRST_SHOWN = 6;
 const SPLIT_DAYS = 252;
 export const shareCount = (shares: number) => shares.toLocaleString("en-US", { maximumFractionDigits: 4 });
 
+/** What a share from a trade is worth now, with the dividends it has paid since. */
+const worthNow = (trade: Trade, { latestPrice, dividends }: HoldingMoves) => dividends.reduce((sum, paid) => (paid.date > dayOfTrade(trade) ? sum + paid.amount : sum), latestPrice);
+
 /** How the price changed since a trade, and how much of that was the company itself. */
 function since(trade: Trade, holding: HoldingMoves): { total: number; own: number | null } | null {
-  const { closes, days, isBroadFund, latestPrice } = holding;
+  const { closes, days, isBroadFund } = holding;
   const day = dayOfTrade(trade);
   if (closes[closes.length - 1].date <= day) return null;
-  const total = latestPrice / trade.price - 1;
+  const total = worthNow(trade, holding) / trade.price - 1;
   const after = days.filter((move) => move.date > day);
   const isCovered = !isBroadFund && after.length > 0 && after.length <= SPLIT_DAYS && after[0].from <= day && Number.isFinite(after[0].usual);
   return { total, own: isCovered ? addUp(after).own : null };
@@ -31,7 +34,7 @@ export function TradeHistory({ holdings }: { holdings: PortfolioMoves["holdings"
   const bySymbol = new Map(holdings.map((holding) => [holding.stock.symbol, holding]));
   const sales = trades.filter((trade) => trade.trade_type === "SELL" && bySymbol.has(trade.symbol));
   // What the shares that were sold would have gained since, had they been kept
-  const missed = sales.reduce((sum, trade) => sum + trade.quantity * (bySymbol.get(trade.symbol)!.latestPrice - trade.price), 0);
+  const missed = sales.reduce((sum, trade) => sum + trade.quantity * (worthNow(trade, bySymbol.get(trade.symbol)!) - trade.price), 0);
   const tint = (part: number) => (part >= 0 ? "text-up" : "text-down");
   return (
     <section aria-labelledby="trades-heading" class="mt-8 text-sm">
@@ -41,7 +44,7 @@ export function TradeHistory({ holdings }: { holdings: PortfolioMoves["holdings"
       {Math.abs(missed) >= 1 && (
         <p class="mt-1 max-w-prose leading-relaxed text-ink-muted">
           <strong class="font-semibold text-ink">
-            Selling {missed > 0 ? "cost you" : "saved you"} {formatPrice(Math.abs(missed))} so far.
+            Selling {missed > 0 ? "cost you" : "saved you"} {formatMoney(Math.abs(missed))} so far.
           </strong>{" "}
           That’s what the shares you sold would have {missed > 0 ? "gained" : "lost"} since, not counting what you did with the money.
         </p>

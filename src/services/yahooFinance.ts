@@ -169,7 +169,9 @@ export async function fetchPriceChart(symbol: string, timeframe: Timeframe, sect
 
 /** `ratio` shares for each one held before `date`: 10 for a 10-for-1 split. */
 export type StockSplit = { date: string; ratio: number };
-type DailyHistory = { closes: DailyClose[]; splits: StockSplit[] };
+/** Paid per share, in the stock's own currency, to whoever held it before `date`. */
+export type Dividend = { date: string; amount: number };
+type DailyHistory = { closes: DailyClose[]; splits: StockSplit[]; dividends: Dividend[] };
 
 const dailyCache = new Map<string, { at: number; history: Promise<DailyHistory> }>();
 const DAILY_CACHE_MS = 60_000;
@@ -177,19 +179,23 @@ const DAILY_CACHE_MS = 60_000;
 /** Daily closes by Yahoo symbol (so `RY.TO`, not `RY`), oldest first. The last one is the latest price. */
 export const fetchDailyCloses = async (yahooSymbol: string, range: "2y" | "10y") => (await fetchDailyHistory(yahooSymbol, range)).closes;
 
-/** The same with stock splits. Yahoo has already restated the closes before each split in today's shares. */
+/** The same with stock splits and dividends. Yahoo has already restated everything before a split in today's shares. */
 export function fetchDailyHistory(yahooSymbol: string, range: "2y" | "10y"): Promise<DailyHistory> {
   const key = `${yahooSymbol}:${range}`;
   const cached = dailyCache.get(key);
   if (cached && Date.now() - cached.at < DAILY_CACHE_MS) return cached.history;
 
-  const history = fetchChart(yahooSymbol, `range=${range}&interval=1d&events=split`, 8000).then((result) => {
+  const history = fetchChart(yahooSymbol, `range=${range}&interval=1d&events=split%7Cdiv`, 8000).then((result) => {
     const dayOf = (timestamp: number) => tradingDay(timestamp, result.meta.exchangeTimezoneName);
     const byDay = new Map(result ? ticksOf(result, true).map((tick) => [dayOf(tick.timestamp), tick.price]) : []);
     // A failed download must not be remembered as "no history"
     if (byDay.size === 0) dailyCache.delete(key);
     const splits = Object.values<any>(result?.events?.splits ?? {}).map((split) => ({ date: dayOf(split.date), ratio: split.numerator / split.denominator }));
-    return { closes: [...byDay].map(([date, close]) => ({ date, close })), splits };
+    const dividends = Object.values<any>(result?.events?.dividends ?? {})
+      .map((paid) => ({ date: dayOf(paid.date), amount: Number(paid.amount) }))
+      .filter((paid) => paid.amount > 0)
+      .sort((a, b) => a.date.localeCompare(b.date));
+    return { closes: [...byDay].map(([date, close]) => ({ date, close })), splits, dividends };
   });
   dailyCache.set(key, { at: Date.now(), history });
   return history;

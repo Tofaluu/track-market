@@ -50,7 +50,9 @@ function chart(symbol: string, params: URLSearchParams) {
     currency: symbol.endsWith(".TO") ? "CAD" : "USD",
     longName: symbol,
   };
-  return { chart: { result: [{ meta, timestamp, indicators: { quote: [{ close }] } }] } };
+  // One company pays its shareholders, on a day every test can count on
+  const events = symbol === "KO" ? { dividends: { a: { amount: 0.5, date: end - 30 * DAY } } } : undefined;
+  return { chart: { result: [{ meta, timestamp, events, indicators: { quote: [{ close }] } }] } };
 }
 
 const TOYOTA = { symbol: "TM", exchange: "NYQ", exchDisp: "NYSE", quoteType: "EQUITY", longname: "Toyota Motor Corporation", industryDisp: "Auto Manufacturers", sectorDisp: "Consumer Cyclical" };

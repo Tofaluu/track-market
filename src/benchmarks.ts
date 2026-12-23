@@ -49,6 +49,9 @@ const CANADIAN_SECTORS: Record<string, Benchmark> = {
   Energy: CANADIAN_ENERGY,
   Industrials: CANADIAN_INDUSTRY,
   "Consumer Defensive": CANADIAN_STAPLES,
+  // Canada has too few of these for a fund of its own, so theirs are worldwide
+  Healthcare: { symbol: "XHC.TO", name: "Global healthcare stocks" },
+  "Consumer Cyclical": { symbol: "XCD.TO", name: "Global consumer stocks" },
   "Real Estate": { symbol: "XRE.TO", name: "Canadian property stocks" },
   Utilities: { symbol: "XUT.TO", name: "Canadian utility stocks" },
   "Basic Materials": { symbol: "XMA.TO", name: "Canadian materials stocks" },

@@ -43,7 +43,7 @@ export function Exposure({ holdings }: { holdings: PortfolioMoves["holdings"] })
         {shown.map(({ name, kind, share }) => (
           <div key={`${kind}${name}`} class="contents">
             <dt class="text-ink-soft">{kind === "company" ? `${name} itself` : name}</dt>
-            <dd class="h-4" aria-hidden="true">
+            <dd class="h-6" aria-hidden="true">
               <span class={`block h-full rounded-[2px] ${causeColour[kind]}`} style={{ width: `${(share / widest) * 100}%` }} />
             </dd>
             <dd class="text-right font-medium tabular-nums text-ink">{percent(share)}</dd>

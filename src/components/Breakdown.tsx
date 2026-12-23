@@ -1,9 +1,24 @@
 // The parts of a move, drawn end to end: each bar starts where the one above it ended.
-export type Cause = "market" | "sector" | "company";
+import type { Cause, Said } from "../explainMove";
+
 export type BreakdownRow = { name: string; part: number; cause?: Cause };
 
 /** One colour per cause, the same on every screen */
 export const causeColour: Record<Cause, string> = { market: "bg-market", sector: "bg-sector", company: "bg-company" };
+
+const underline: Record<Cause, string> = { market: "decoration-market", sector: "decoration-sector", company: "decoration-company" };
+
+/** The sentence a split comes down to, with its cause underlined in the colour of that cause's bar. */
+export function Headline({ said: { headline, cause } }: { said: Said }) {
+  const at = cause ? headline.lastIndexOf(", mostly ") + ", mostly ".length : headline.length;
+  return (
+    <>
+      {headline.slice(0, at)}
+      {cause && <span class={`underline decoration-[3px] underline-offset-[5px] ${underline[cause]}`}>{headline.slice(at, -1)}</span>}
+      {cause && "."}
+    </>
+  );
+}
 
 export function Breakdown({ rows, format }: { rows: BreakdownRow[]; format: (part: number) => string }) {
   let from = 0;
@@ -21,7 +36,7 @@ export function Breakdown({ rows, format }: { rows: BreakdownRow[]; format: (par
       {bars.map((bar) => (
         <div key={bar.name} class="contents">
           <dt class={bar.cause === "company" ? "font-medium text-ink" : "text-ink-soft"}>{bar.name}</dt>
-          <dd class="relative h-4" aria-hidden="true">
+          <dd class="relative h-6" aria-hidden="true">
             <span class="absolute inset-y-[-4px] w-px bg-line-strong" style={{ left: at(0) }} />
             <span
               class={`absolute inset-y-0 min-w-0.5 rounded-[2px] transition-[left,width] duration-300 ease-out-quart ${bar.cause ? causeColour[bar.cause] : "bg-ink-faint"}`}

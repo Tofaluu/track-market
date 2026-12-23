@@ -468,6 +468,7 @@ export function ChartView({ stock }: ChartViewProps) {
           company={companyName(stock.name)}
           benchmarks={split.benchmarks}
           when={when}
+          dividends={split.dividends.reduce((sum, paid) => (paid.date > explainedDays[0].from && paid.date <= lastDay ? sum + paid.amount : sum), 0) / firstPrice}
           newsLink={selection ? newsLink(companyName(stock.name), explainedDays[0].date, lastDay) : undefined}
           onCopyLink={timeframe === "5D" ? undefined : () => void copyLink()}
         >

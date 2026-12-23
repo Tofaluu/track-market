@@ -1,7 +1,7 @@
 // Left rail: the portfolio, a search that covers every US and Canadian listing, and the watchlist.
 import { memo } from "preact/compat";
 import { useEffect, useState } from "preact/hooks";
-import { formatPercentChange, formatPrice } from "../format";
+import { formatMoney, formatPercentChange, formatPrice } from "../format";
 import { portfolioMoves } from "../portfolio";
 import { searchListings, type Listing } from "../services/yahooFinance";
 import { store } from "../state";
@@ -69,7 +69,7 @@ function PortfolioRow() {
     >
       <span class="flex w-full items-baseline justify-between gap-3">
         <span class="text-sm font-semibold text-ink">Portfolio</span>
-        <span class="text-sm font-medium tabular-nums text-ink">{value === null ? "—" : formatPrice(value)}</span>
+        <span class="text-sm font-medium tabular-nums text-ink">{value === null ? "—" : formatMoney(value)}</span>
       </span>
       <span class="flex w-full items-baseline justify-between gap-3 text-xs">
         <span class="text-ink-muted">{store.isSample.value ? "Sample" : "Yours"}</span>

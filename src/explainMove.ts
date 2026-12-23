@@ -6,6 +6,11 @@ import { totalOf, type MoneyParts } from "./portfolioMove";
 
 type Explained = Split & { usual: number };
 
+/** What a move is split into, each with its own colour on every screen. */
+export type Cause = "market" | "sector" | "company";
+/** `cause` is the one the sentence ends on, when there is one. */
+export type Said = { headline: string; cause?: Cause };
+
 export const formatPart = (part: number) => `${part >= 0 ? "+" : "−"}${Math.abs(part * 100).toFixed(1)}%`;
 
 /** Names are written to start a row; mid-sentence only proper nouns keep their capital. */
@@ -18,7 +23,7 @@ export function mainCause<T extends { size: number }>(parts: T[], direction: num
 }
 
 /** `when` finishes "Down 3.2%", as in "today" or "over the past month". */
-export function explainMove(split: Explained, company: string, benchmarks: Benchmarks, when: string): { headline: string; detail: string } {
+export function explainMove(split: Explained, company: string, benchmarks: Benchmarks, when: string): Said & { detail: string } {
   const percent = Math.abs(split.total * 100).toFixed(1);
   const headline = percent === "0.0" ? `Flat ${when}` : `${split.total > 0 ? "Up" : "Down"} ${percent}% ${when}`;
 
@@ -26,9 +31,9 @@ export function explainMove(split: Explained, company: string, benchmarks: Bench
   const sectorName = benchmarks.sector && midSentence(benchmarks.sector.name);
   const main = mainCause(
     [
-      { size: split.market, text: `mostly ${midSentence(benchmarks.market.name)}` },
-      { size: split.sector, text: `mostly ${sectorName} doing ${direction > 0 ? "better" : "worse"} than the market` },
-      { size: split.own, text: `mostly ${company} itself` },
+      { size: split.market, cause: "market" as const, text: `mostly ${midSentence(benchmarks.market.name)}` },
+      { size: split.sector, cause: "sector" as const, text: `mostly ${sectorName} doing ${direction > 0 ? "better" : "worse"} than the market` },
+      { size: split.own, cause: "company" as const, text: `mostly ${company} itself` },
     ],
     direction,
   );
@@ -43,7 +48,7 @@ export function explainMove(split: Explained, company: string, benchmarks: Bench
         ? `${ownPart} is bigger than usual.`
         : `${ownPart} is within its normal range.`;
 
-  return { headline: cause ? `${headline}, ${cause}.` : `${headline}.`, detail };
+  return { headline: cause ? `${headline}, ${cause}.` : `${headline}.`, cause: cause ? main?.cause : undefined, detail };
 }
 
 /** What the market itself did beside the stock's share of it, since one stock can swing twice as hard as the other. */
@@ -55,19 +60,19 @@ export function describeFollowing(split: Stretch, company: string, benchmarks: B
 }
 
 /** The same for a whole portfolio, in dollars. `money` writes an amount without its sign. */
-export function explainPortfolio(parts: MoneyParts, before: number, when: string, money: (amount: number) => string, currency = "the US dollar"): string {
+export function explainPortfolio(parts: MoneyParts, before: number, when: string, money: (amount: number) => string, currency = "the US dollar"): Said {
   const total = totalOf(parts);
-  if (Math.abs(total) < 0.5) return `Flat ${when}.`;
+  if (Math.abs(total) < 0.5) return { headline: `Flat ${when}.` };
   const main = mainCause(
     [
-      { size: parts.market, text: "mostly the market" },
-      { size: parts.sector, text: "mostly the sectors you’re in" },
-      { size: parts.own, text: "mostly your companies themselves" },
-      { size: parts.currency, text: `mostly ${currency}` },
-      { size: parts.timing, text: "mostly the timing of your trades" },
+      { size: parts.market, cause: "market" as const, text: "mostly the market" },
+      { size: parts.sector, cause: "sector" as const, text: "mostly the sectors you’re in" },
+      { size: parts.own, cause: "company" as const, text: "mostly your companies themselves" },
+      { size: parts.currency, cause: undefined, text: `mostly ${currency}` },
+      { size: parts.timing, cause: undefined, text: "mostly the timing of your trades" },
     ],
     Math.sign(total),
   );
   const percent = Math.abs((total / before) * 100).toFixed(1);
-  return `${total > 0 ? "Up" : "Down"} ${money(Math.abs(total))} (${percent}%) ${when}, ${main?.text ?? "with no single cause"}.`;
+  return { headline: `${total > 0 ? "Up" : "Down"} ${money(Math.abs(total))} (${percent}%) ${when}, ${main?.text ?? "with no single cause"}.`, cause: main?.cause };
 }

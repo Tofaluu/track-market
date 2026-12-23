@@ -99,7 +99,7 @@ export function ImportDialog() {
               </ul>
             </details>
           )}
-          <p>This replaces the portfolio you have here now.</p>
+          <p>This replaces the portfolio you have here now. Money goes in on the days your trades needed it, and what you sold for stays as cash.</p>
           <div class="flex justify-end gap-2 border-t border-line pt-5">
             <button type="button" onClick={() => setFound(null)} class={`${btn.ghost} ${size.md}`}>
               Back

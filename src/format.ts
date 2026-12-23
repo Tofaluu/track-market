@@ -7,6 +7,9 @@ export function formatPrice(value: number): string {
   })}`;
 }
 
+/** An amount of money, always to the cent. */
+export const formatMoney = (value: number) => `$${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
 export function formatMarketCapFromNumber(value: number): string {
   return `$${Math.round(value).toLocaleString("en-US")} B`;
 }

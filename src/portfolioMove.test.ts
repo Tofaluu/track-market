@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { splitDays, type DailyClose } from "./attribution";
-import { adjustForSplits, settle, STARTING_CASH, tradeProblem, type Trade } from "./ledger";
-import { addParts, chanceOf, holdingHistory, NO_PARTS, sameMoneyIn, totalOf } from "./portfolioMove";
+import { splitDays, withDividends, type DailyClose } from "./attribution";
+import { adjustForSplits, depositsFor, settle, STARTING_CASH, tradeProblem, type Trade } from "./ledger";
+import { addParts, holdingHistory, judge, sameMoneyIn, totalOf } from "./portfolioMove";
 
 function wander(seed: number, start: number, size: number, days = 300): DailyClose[] {
   let state = seed;
@@ -108,23 +108,57 @@ describe("ledger", () => {
   });
 });
 
-describe("chanceOf", () => {
-  const day = (own: number, i: number, isSplit = true) => ({ ...NO_PARTS, own, isSplit, date: String(i), worth: 0, strays: 0 });
-  const month = (moves: number[]) => Array.from({ length: 20 }, (_, i) => day(moves[i % moves.length], i));
+describe("dividends", () => {
+  const paid = [{ date: "2026-03-10", amount: 2 }, { date: "2026-08-14", amount: 2.5 }];
+
+  it("are earned by the shares held the day before, on top of the price", () => {
+    const history = holdingHistory({ trades: [trade("2026-02-02", "RY", "BUY", 10, 168)], closes: closes.RY, days: splitDays(withDividends(closes.RY, paid), market), dividends: paid, rates: null });
+    expect(history.reduce((sum, day) => sum + day.dividends, 0)).toBeCloseTo(45, 6);
+    expect(totalOf(addParts(history))).toBeCloseTo(10 * (last(closes.RY) - 168) + 45, 6);
+    const late = holdingHistory({ trades: [trade("2026-08-14", "RY", "BUY", 10, 168)], closes: closes.RY, days: [], dividends: paid, rates: null });
+    expect(late.reduce((sum, day) => sum + day.dividends, 0)).toBe(0);
+  });
+
+  it("leave a series alone until the first one", () => {
+    const grown = withDividends(closes.RY, paid);
+    const at = closes.RY.findIndex((day) => day.date === "2026-03-10");
+    expect(grown[at - 1].close).toBeCloseTo(closes.RY[at - 1].close, 6);
+    expect(grown[at].close).toBeCloseTo(closes.RY[at].close + 2, 6);
+  });
+});
+
+it("depositsFor puts money in only on the days it was short", () => {
+  const list = [trade("2026-02-02", "KO", "BUY", 10, 100), trade("2026-03-02", "KO", "SELL", 5, 120), trade("2026-03-02", "RY", "BUY", 6, 100), trade("2026-04-02", "RY", "BUY", 1, 100)];
+  expect(depositsFor(list, [])).toEqual([{ date: "2026-02-02", amount: 1000 }, { date: "2026-04-02", amount: 100 }]);
+  expect(depositsFor(list, [{ date: "2026-03-20", amount: 30 }])).toEqual([{ date: "2026-02-02", amount: 1000 }, { date: "2026-04-02", amount: 70 }]);
+});
+
+describe("judge", () => {
+  const day = (own: number, i: number, isSplit = true) => ({ own, isSplit, date: String(i) });
+  const days = (moves: number[], count = 20) => Array.from({ length: count }, (_, i) => day(moves[i % moves.length], i));
 
   it("matches the normal curve", () => {
     // Twelve up days against eight down is 4 / √20 = 0.89 spreads, which chance beats 37% of the time
-    expect(chanceOf(month([1, 1, 1, -1, -1]))).toBeCloseTo(0.371, 2);
-    expect(chanceOf(month([1, -1]))).toBeCloseTo(1, 6);
+    expect(judge(days([1, 1, 1, -1, -1]))!.chance).toBeCloseTo(0.371, 2);
+    expect(judge(days([1, -1]))!.chance).toBeCloseTo(1, 6);
   });
 
   it("counts companies that move together as one bet", () => {
-    const one = month([1, 1, 1, -1, -1]);
-    expect(chanceOf([...one, ...one, ...one])).toBeCloseTo(chanceOf(one)!, 10);
+    const one = days([1, 1, 1, -1, -1]);
+    expect(judge([...one, ...one, ...one])!.chance).toBeCloseTo(judge(one)!.chance, 10);
   });
 
   it("doesn't judge a few days, or days that can't be split", () => {
-    expect(chanceOf(month([1]).slice(0, 10))).toBeNull();
-    expect(chanceOf(Array.from({ length: 30 }, (_, i) => day(50, i, false)))).toBeNull();
+    expect(judge(days([1], 10))).toBeNull();
+    expect(judge(Array.from({ length: 30 }, (_, i) => day(50, i, false)))).toBeNull();
+  });
+
+  it("asks for more than one good look, and says how long that would take", () => {
+    const promising = judge(days([1, 1, 1, -1, -1], 100))!;
+    expect(promising.chance).toBeLessThan(0.05);
+    expect(promising.isClear).toBe(false);
+    const more = Math.ceil(promising.yearsToTell! * 250) + 5;
+    expect(judge(days([1, 1, 1, -1, -1], 100 + more))!.isClear).toBe(true);
+    expect(judge(days([1, -1]))!.yearsToTell).toBeNull();
   });
 });

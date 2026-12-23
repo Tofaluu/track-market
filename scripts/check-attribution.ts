@@ -2,7 +2,7 @@
 // Run with: npx vite-node scripts/check-attribution.ts
 import { splitDays, type DailyClose, type DaySplit } from "../src/attribution";
 import { benchmarksFor } from "../src/benchmarks";
-import { chanceOf, NO_PARTS } from "../src/portfolioMove";
+import { judge } from "../src/portfolioMove";
 import { fetchDailyCloses, formatYahooSymbol } from "../src/services/yahooFinance";
 import { getStockExpectedCurrency } from "../src/stocks";
 import { GLOBAL_TICKER_DIRECTORY } from "../src/tickerDatabase";
@@ -89,11 +89,30 @@ function luckCheck(name: string, pick: () => Checked[], length: number) {
     const picked = pick();
     const end = Math.min(...picked.map((r) => r.days.length)) - Math.floor(random() * 200);
     if (end < length) continue;
-    const days = picked.flatMap((r) => r.days.slice(r.days.length - end, r.days.length - end + length).map((day) => ({ ...NO_PARTS, own: day.own, isSplit: true, date: day.date, worth: 0, strays: 0 })));
-    chances.push(chanceOf(days)!);
+    const days = picked.flatMap((r) => r.days.slice(r.days.length - end, r.days.length - end + length).map((day) => ({ own: day.own, isSplit: true, date: day.date })));
+    chances.push(judge(days)!.chance);
   }
   const below = [0.05, 0.2, 0.5].map((limit) => percent(chances.filter((chance) => chance < limit).length / chances.length)).join(" / ");
   return `luck, ${name}, ${length} days: under 5% / 20% / 50% came up ${below}`;
+}
+
+/** Someone who checks after every trading day for a year: how often blind picks look skilled at least once. */
+function lookingCheck(name: string, pick: () => Checked[]) {
+  let [clear, naive] = [0, 0];
+  const people = 400;
+  for (let i = 0; i < people; i++) {
+    const picked = pick();
+    const length = Math.min(250, ...picked.map((r) => r.days.length));
+    const days = Array.from({ length }, (_, at) => ({
+      date: String(at),
+      isSplit: true,
+      own: picked.reduce((sum, r) => sum + r.days[r.days.length - length + at].own, 0),
+    }));
+    const verdicts = days.map((_, at) => (at < 20 ? null : judge(days.slice(0, at + 1))));
+    if (verdicts.some((verdict) => verdict?.isClear)) clear++;
+    if (verdicts.some((verdict) => verdict && verdict.chance < 0.05)) naive++;
+  }
+  return `checking daily for a year, ${name}: called skill or its opposite at least once ${percent(clear / people)}, under 5% at least once ${percent(naive / people)}`;
 }
 
 console.log(`${results.length} companies, ${strays.length} days, each judged only by the year before it`);
@@ -107,4 +126,5 @@ for (const symbol of ["XOM", "RY", "NVDA", "TSLA"]) {
   if (r) console.log(`  ${symbol}: fund ${percent(r.fund)}, peers ${percent(r.peers)}`);
 }
 for (const [name, pick] of PICKS) for (const length of [21, 63, 126, 250]) console.log(luckCheck(name, pick, length));
+for (const [name, pick] of PICKS) console.log(lookingCheck(name, pick));
 for (const r of results.sort((a, b) => b.withSector - a.withSector)) console.log(`${r.symbol.padEnd(8)} ${percent(r.marketOnly).padStart(7)} ${percent(r.withSector).padStart(7)}`);

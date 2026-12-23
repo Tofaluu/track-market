@@ -1,13 +1,13 @@
 // The home screen: what the portfolio did, and why.
 import { signal } from "@preact/signals";
 import { explainPortfolio, formatPart } from "../explainMove";
-import { companyName, formatPrice } from "../format";
-import { dayOfTrade, settle } from "../ledger";
+import { companyName, formatMoney } from "../format";
+import { dayOfTrade } from "../ledger";
 import { portfolioMoves, refreshPortfolio, type PortfolioMoves } from "../portfolio";
-import { addParts, chanceOf, totalOf } from "../portfolioMove";
+import { addParts, judge, MOST_YEARS, totalOf } from "../portfolioMove";
 import { formatYahooSymbol, tradingDay } from "../services/yahooFinance";
 import { store } from "../state";
-import { Breakdown, type BreakdownRow } from "./Breakdown";
+import { Breakdown, Headline, type BreakdownRow } from "./Breakdown";
 import { Exposure } from "./Exposure";
 import { Headlines } from "./Headlines";
 import { HowItWorks } from "./HowItWorks";
@@ -26,8 +26,11 @@ const PERIODS: { id: Period; name: string }[] = [
 const MONTH_DAYS = 21;
 /** Kept here so it outlasts the loading screen after a trade or a change of currency */
 const chosenPeriod = signal<Period | null>(null);
+/** A stretch dragged out on the chart, from the close it starts at to the one it ends on. Takes over from the period. */
+const chosenRange = signal<{ from: string; to: string } | null>(null);
 
-const signed = (amount: number) => `${amount >= 0 ? "+" : "−"}${formatPrice(Math.abs(amount))}`;
+const yearsLabel = (years: number) => (years < 1 ? `${Math.round(years * 12)} months` : Math.round(years) === 1 ? "1 year" : `${Math.round(years)} years`);
+const signed = (amount: number) => `${amount >= 0 ? "+" : "−"}${formatMoney(Math.abs(amount))}`;
 
 export function PortfolioView() {
   const moves = store.sampleFailed.value ? "failed" : portfolioMoves.value;
@@ -115,24 +118,32 @@ export function focusSearch() {
 
 function Portfolio({ moves }: { moves: PortfolioMoves }) {
   const period = chosenPeriod.value ?? (store.isSample.value ? "all" : "day");
-  const { dates, values, yardstick, yardstickName, holdings } = moves;
+  const { dates, values, deposits, yardstick, yardstickName, holdings } = moves;
 
   const last = dates.length - 1;
+  const range = chosenRange.value;
+  const [rangeFrom, rangeTo] = range ? [dates.indexOf(range.from), dates.indexOf(range.to)] : [-1, -1];
+  const isRange = rangeFrom >= 0 && rangeTo > rangeFrom;
   // The day the period is measured from; -1 is the cash before the first trade
-  const startIndex = period === "all" ? -1 : Math.max(-1, last - (period === "day" ? 1 : MONTH_DAYS));
+  const startIndex = isRange ? rangeFrom : period === "all" ? -1 : Math.max(-1, last - (period === "day" ? 1 : MONTH_DAYS));
+  const endIndex = isRange ? rangeTo : last;
   const startDate = startIndex < 0 ? "" : dates[startIndex];
+  const endDate = dates[endIndex];
   const start = store.startingCash.value;
   const before = startIndex < 0 ? start : values[startIndex];
-  const total = values[last] - before;
+  const putIn = deposits.slice(startIndex + 1, endIndex + 1).reduce((sum, amount) => sum + amount, 0);
+  /** The money that could have gained or lost: what was there, and what was added since */
+  const invested = before + putIn;
+  const total = values[endIndex] - invested;
 
   const rows = holdings
     .map(({ stock, history }) => {
-      const days = history.filter((day) => day.date > startDate);
+      const days = history.filter((day) => day.date > startDate && day.date <= endDate);
       const parts = addParts(days);
       const latest = history[history.length - 1];
       const openedWith = history.reduce((worth, day) => (day.date <= startDate ? day.worth : worth), 0);
       const bought = store.trades.value.reduce(
-        (sum, trade) => (trade.symbol === stock.symbol && trade.trade_type === "BUY" && dayOfTrade(trade) > startDate ? sum + trade.quantity * trade.price : sum),
+        (sum, trade) => (trade.symbol === stock.symbol && trade.trade_type === "BUY" && dayOfTrade(trade) > startDate && (dayOfTrade(trade) <= endDate || endIndex === last) ? sum + trade.quantity * trade.price : sum),
         0,
       );
       return { invested: openedWith + bought, stock, days, parts, total: totalOf(parts), worth: latest.worth, latest };
@@ -142,8 +153,8 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
   const parts = addParts(rows.map((row) => row.parts));
 
   const isToday = dates[last] === tradingDay(Date.now() / 1000);
-  const when = period === "day" ? (isToday ? "today" : `on ${dayLabel(dates[last])}`) : period === "month" ? "over the past month" : `since ${dayLabel(dates[0])}`;
-  const versus = yardstick.length > 0 ? total - (yardstick[last] - (startIndex < 0 ? start : yardstick[startIndex])) : null;
+  const when = isRange ? `from ${dayLabel(dates[startIndex])} to ${dayLabel(endDate)}` : period === "day" ? (isToday ? "today" : `on ${dayLabel(dates[last])}`) : period === "month" ? "over the past month" : `since ${dayLabel(dates[0])}`;
+  const versus = yardstick.length > 0 ? total - (yardstick[endIndex] - putIn - (startIndex < 0 ? start : yardstick[startIndex])) : null;
 
   const otherCurrency = store.currency.value === "CAD" ? "US dollar" : "Canadian dollar";
   const breakdown: BreakdownRow[] = [
@@ -157,17 +168,23 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
   const shownParts = breakdown.filter((row) => row.cause || Math.abs(row.part) >= 0.5);
 
   const unusual = rows.filter((row) => row.worth > 0 && row.latest.date === dates[last] && row.latest.strays >= 2).slice(0, 3);
-  const chance = last - startIndex >= MONTH_DAYS ? chanceOf(rows.flatMap((row) => row.days)) : null;
-  const chartFrom = period === "month" ? Math.max(0, startIndex) : 0;
+  const verdict = endIndex - startIndex >= MONTH_DAYS ? judge(rows.flatMap((row) => row.days)) : null;
+  const dividends = rows.reduce((sum, row) => sum + row.days.reduce((paid, day) => paid + day.dividends, 0), 0);
+  const chartFrom = period === "month" && !isRange ? Math.max(0, startIndex) : 0;
 
+  const downloadTrades = () => {
+    const url = URL.createObjectURL(new Blob([store.exportTrades()], { type: "text/csv" }));
+    Object.assign(document.createElement("a"), { href: url, download: "trackmarket-trades.csv" }).click();
+    URL.revokeObjectURL(url);
+  };
   const copyLink = async () => {
-    const share = (amount: number) => amount / before;
+    const share = (amount: number) => amount / invested;
     const hash = toHash({
       from: dates[startIndex + 1],
-      to: dates[last],
+      to: endDate,
       parts: { market: share(parts.market), sector: share(parts.sector), own: share(parts.own), currency: share(parts.currency), timing: share(parts.timing) },
       versus: versus && share(versus),
-      chance,
+      chance: verdict && verdict.chance,
       yardstick: yardstickName.replace(".TO", ""),
       currency: store.currency.value,
       isSample: store.isSample.value,
@@ -201,12 +218,12 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
       <header class="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h2 class={label}>{store.isSample.value ? "Sample portfolio" : "Your portfolio"}</h2>
-          <div class="mt-1 text-3xl font-semibold tracking-[-0.02em] tabular-nums text-ink">{formatPrice(values[last])}</div>
+          <div class="mt-0.5 text-lg font-semibold tabular-nums text-ink">{formatMoney(values[last])}</div>
         </div>
         <div class="flex flex-wrap gap-2">
           <div class={segmented} role="group" aria-label="Period">
             {PERIODS.map(({ id, name }) => (
-              <button key={id} type="button" aria-pressed={period === id} onClick={() => (chosenPeriod.value = id)} class={`${segment(period === id)} h-7`}>
+              <button key={id} type="button" aria-pressed={!isRange && period === id} onClick={() => ((chosenRange.value = null), (chosenPeriod.value = id))} class={`${segment(!isRange && period === id)} h-7`}>
                 {name}
               </button>
             ))}
@@ -228,28 +245,43 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
       </header>
 
       <section aria-label="Why it moved" class="mt-5">
-        <p class="text-lg leading-snug font-medium text-balance text-ink" aria-live="polite">
-          {explainPortfolio(parts, before, when, formatPrice, `the ${otherCurrency}`)}
+        <p class="max-w-[26ch] text-3xl leading-tight font-semibold tracking-[-0.02em] text-balance text-ink sm:max-w-[32ch] sm:text-4xl sm:leading-[1.18]" aria-live="polite">
+          <Headline said={explainPortfolio(parts, invested, when, formatMoney, `the ${otherCurrency}`)} />
         </p>
         {versus !== null && Math.abs(versus) >= 1 && (
-          <p class="mt-1 text-sm text-ink-muted">
-            {formatPrice(Math.abs(versus))} {versus > 0 ? "better" : "worse"} than the same money in {yardstickName}, one fund that holds the whole world’s stocks.
+          <p class="mt-3 text-sm text-ink-muted">
+            {formatMoney(Math.abs(versus))} {versus > 0 ? "better" : "worse"} than the same money in {yardstickName}, one fund that holds the whole world’s stocks.
+            {dividends >= 1 && ` Includes ${formatMoney(dividends)} in dividends.`}
           </p>
         )}
         <div class="mt-5">
           <Breakdown rows={shownParts} format={signed} />
         </div>
-        {chance !== null && Math.abs(parts.own) >= 1 && (
+        {dates.length > 2 && (
+          <div class="mt-6">
+            <PortfolioChart
+              dates={dates.slice(chartFrom)}
+              values={values.slice(chartFrom)}
+              yardstick={yardstick.slice(chartFrom)}
+              yardstickName={yardstickName}
+              money={formatMoney}
+              range={isRange ? { from: rangeFrom - chartFrom, to: rangeTo - chartFrom } : null}
+              onRange={(picked) => (chosenRange.value = picked && { from: dates[picked.from + chartFrom], to: dates[picked.to + chartFrom] })}
+            />
+          </div>
+        )}
+        {verdict !== null && Math.abs(parts.own) >= 1 && (
           <p class="mt-5 max-w-prose text-sm leading-relaxed text-ink-muted">
-            <strong class="font-semibold text-ink">{chance < 0.05 ? "Hard to put down to luck." : parts.own < 0 ? "Could just be bad luck." : chance < 0.2 ? "Promising, but could be luck." : "Too early to call it skill."}</strong>{" "}
-            The companies you picked {parts.own > 0 ? "added" : "cost you"} {formatPrice(Math.abs(parts.own))} beyond their markets and sectors. Chance alone would move them that far{" "}
-            {chance < 0.01 ? "less than 1%" : `about ${Math.round(chance * 100)}%`} of the time.
+            <strong class="font-semibold text-ink">{verdict.isClear ? "Hard to put down to luck." : parts.own < 0 ? "Could just be bad luck." : "Too early to call it skill."}</strong> The
+            companies you picked {parts.own > 0 ? "added" : "cost you"} {formatMoney(Math.abs(parts.own))} beyond their markets and sectors. Chance alone would move them that far{" "}
+            {verdict.chance < 0.01 ? "less than 1%" : `about ${Math.round(verdict.chance * 100)}%`} of the time.
+            {!verdict.isClear && ` At this pace it would take ${verdict.yearsToTell === null ? `more than ${MOST_YEARS} years` : `about ${yearsLabel(verdict.yearsToTell)} more`} to tell.`}
           </p>
         )}
         <button type="button" onClick={() => void copyLink()} class={`${btn.secondary} ${size.sm} mt-4`}>
           Share without amounts
         </button>
-        <HowItWorks showsLuck={chance !== null} />
+        <HowItWorks showsLuck={verdict !== null} />
       </section>
 
       {unusual.length > 0 && (
@@ -275,12 +307,6 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
         </section>
       )}
 
-      {dates.length > 2 && (
-        <section aria-label="Value over time" class="mt-8">
-          <PortfolioChart dates={dates.slice(chartFrom)} values={values.slice(chartFrom)} yardstick={yardstick.slice(chartFrom)} yardstickName={yardstickName} money={formatPrice} />
-        </section>
-      )}
-
       <Exposure holdings={holdings} />
       <Holdings rows={rows} accountValue={values[last]} otherCurrency={otherCurrency} />
       <TradeHistory holdings={holdings} />
@@ -291,6 +317,9 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
           </button>
           <button type="button" onClick={() => store.startFresh()} class={`${btn.ghost} ${size.sm}`}>
             Start empty
+          </button>
+          <button type="button" onClick={downloadTrades} class={`${btn.ghost} ${size.sm}`}>
+            Save trades as CSV
           </button>
           <button type="button" onClick={() => void store.showSample()} class={`${btn.ghost} ${size.sm}`}>
             Show the sample
@@ -337,7 +366,7 @@ function Holdings({ rows, accountValue, otherCurrency }: { rows: HoldingRow[]; a
                 </button>
               </th>
               <td class={`${cell} text-ink`}>
-                {formatPrice(worth)}
+                {formatMoney(worth)}
                 <span class="block text-xs text-ink-subtle">{((worth / accountValue) * 100).toFixed(0)}%</span>
               </td>
               <td class={`${cell} font-medium`}>
@@ -352,7 +381,7 @@ function Holdings({ rows, accountValue, otherCurrency }: { rows: HoldingRow[]; a
           ))}
           <tr>
             <th scope="row" class="py-2.5 text-left font-normal text-ink-muted">Cash</th>
-            <td class={`${cell} text-ink`}>{formatPrice(store.cash.value)}</td>
+            <td class={`${cell} text-ink`}>{formatMoney(store.cash.value)}</td>
             <td colSpan={5} />
           </tr>
         </tbody>
@@ -364,6 +393,6 @@ function Holdings({ rows, accountValue, otherCurrency }: { rows: HoldingRow[]; a
 /** The account's value from the last known prices, for places that can't wait for the full history. */
 export function accountValue(): number | null {
   const moves = portfolioMoves.value;
-  if (moves && moves !== "failed" && !store.sampleFailed.value) return moves.values[moves.values.length - 1] ?? settle([], store.startingCash.value).cash;
+  if (moves && moves !== "failed" && !store.sampleFailed.value) return moves.values[moves.values.length - 1] ?? store.startingCash.value;
   return null;
 }

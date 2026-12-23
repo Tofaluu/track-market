@@ -1,7 +1,7 @@
 // Paper-trade dialog.
 import { useEffect, useState } from "preact/hooks";
 import { store } from "../state";
-import { formatPrice } from "../format";
+import { formatMoney, formatPrice } from "../format";
 import type { Stock } from "../stocks";
 import { pastPrice, type PastPrice } from "../importTrades";
 import { fetchDailyHistory, formatYahooSymbol, tradingDay, type StockSplit } from "../services/yahooFinance";
@@ -55,13 +55,14 @@ function TradeDialog({ stock, onClose }: { stock: Stock; onClose: () => void }) 
   const priceAvailable = quote !== null;
   const price = quote ? (currency === "CAD" ? quote.price : quote.usd) : 0;
 
-  // Imported portfolios can hold part of a share, which has to be sellable
-  const numShares = (tradeType === "BUY" ? /^\d+$/ : /^\d*\.?\d+$/).test(shares.trim()) ? Number(shares) : 0;
+  const numShares = /^\d*\.?\d+$/.test(shares.trim()) ? Number(shares) : 0;
   const cash = store.cash.value;
   const ownedShares = store.positions.value.find((p) => p.symbol === stock.symbol)?.quantity || 0;
   const maxShares = tradeType === "BUY" ? priceAvailable ? Math.max(0, Math.floor(cash / price)) : 0 : ownedShares;
+  // An imported account has no set cash: money goes in when a trade needs it
+  const addsMoney = store.isFunded.value && !store.inAccount.value && tradeType === "BUY";
   // What was affordable on a past day depends on every trade since, so that's checked when it's placed
-  const exceedsLimit = !isPast && numShares > maxShares;
+  const exceedsLimit = !isPast && numShares > maxShares && !addsMoney;
 
   const handleSubmit = async (e: Event) => {
     e.preventDefault();
@@ -107,8 +108,8 @@ function TradeDialog({ stock, onClose }: { stock: Stock; onClose: () => void }) 
               id="trade-shares"
               data-autofocus
               type="number"
-              inputMode="numeric"
-              min="1"
+              inputMode="decimal"
+              min="0"
               step="any"
               value={shares}
               aria-describedby="trade-limit"
@@ -130,7 +131,9 @@ function TradeDialog({ stock, onClose }: { stock: Stock; onClose: () => void }) 
             ? pastFound && pastFound.date !== date
               ? `Markets were closed, so this uses the ${dayLabel(pastFound.date)} close.`
               : "The price is that day’s close."
-            : tradeType === "BUY"
+            : addsMoney
+              ? "Anything past your cash counts as money you add."
+              : tradeType === "BUY"
             ? `Your cash covers up to ${maxShares} ${maxShares === 1 ? "share" : "shares"}.`
             : `You own ${ownedShares} ${ownedShares === 1 ? "share" : "shares"}.`}
         </p>
@@ -158,9 +161,9 @@ function TradeDialog({ stock, onClose }: { stock: Stock; onClose: () => void }) 
 
         <dl class="space-y-2 rounded-lg border border-line bg-canvas px-4 py-3 text-sm">
           <Row label={`Price (${currency})`} value={priceAvailable ? formatPrice(price) : isPast ? (past?.asked === date ? "No price that day" : "Loading…") : "Waiting for quote"} />
-          <Row label={`Estimated total (${currency})`} value={formatPrice(price * numShares)} strong />
+          <Row label={`Estimated total (${currency})`} value={formatMoney(price * numShares)} strong />
           <div class="border-t border-line pt-2" />
-          <Row label="Cash available" value={formatPrice(cash)} />
+          <Row label="Cash available" value={formatMoney(cash)} />
           <Row label="Shares owned" value={String(ownedShares)} />
         </dl>
 

@@ -1,7 +1,7 @@
 // A portfolio's explanation small enough to live in a link: percentages only, no amounts and no stock names.
 // trackmarket.dev/#/shared/<first day>/<last day>/<market>/<sector>/<own>/<currency>/<timing>/<against the fund>/<chance>/<fund>/<CAD or USD>[/sample]
 // The parts are in hundredths of a percent, and an x stands for something that wasn't worked out.
-import { formatPart, mainCause } from "./explainMove";
+import { formatPart, mainCause, type Said } from "./explainMove";
 import { NO_PARTS, totalOf, type MoneyParts } from "./portfolioMove";
 import type { Currency } from "./stocks";
 
@@ -37,18 +37,18 @@ export function fromHash(hash: string): SharedMove | null {
   return { from: match[1], to: match[2], parts, versus: unpacked(match[4]), chance, yardstick: match[6], currency: match[7] as Currency, isSample: match[8] !== undefined };
 }
 
-export function explainShared({ parts, currency }: SharedMove, when: string): string {
+export function explainShared({ parts, currency }: SharedMove, when: string): Said {
   const total = totalOf(parts);
-  if (Math.abs(total) < 0.0005) return `Flat ${when}.`;
+  if (Math.abs(total) < 0.0005) return { headline: `Flat ${when}.` };
   const main = mainCause(
     [
-      { size: parts.market, text: "mostly the market" },
-      { size: parts.sector, text: "mostly the sectors it’s in" },
-      { size: parts.own, text: "mostly the companies themselves" },
-      { size: parts.currency, text: `mostly the ${currency === "CAD" ? "US" : "Canadian"} dollar` },
-      { size: parts.timing, text: "mostly the timing of trades" },
+      { size: parts.market, cause: "market" as const, text: "mostly the market" },
+      { size: parts.sector, cause: "sector" as const, text: "mostly the sectors it’s in" },
+      { size: parts.own, cause: "company" as const, text: "mostly the companies themselves" },
+      { size: parts.currency, cause: undefined, text: `mostly the ${currency === "CAD" ? "US" : "Canadian"} dollar` },
+      { size: parts.timing, cause: undefined, text: "mostly the timing of trades" },
     ],
     Math.sign(total),
   );
-  return `${total > 0 ? "Up" : "Down"} ${formatPart(Math.abs(total)).slice(1)} ${when}, ${main?.text ?? "with no single cause"}.`;
+  return { headline: `${total > 0 ? "Up" : "Down"} ${formatPart(Math.abs(total)).slice(1)} ${when}, ${main?.text ?? "with no single cause"}.`, cause: main?.cause };
 }

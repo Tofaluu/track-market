@@ -151,6 +151,7 @@ A cool, near-black neutral ramp carries the whole interface. Two hues mark direc
 **Character:** Plex has a quietly technical, engineered feel that suits a terminal without resorting to monospace, and its tabular figures keep prices aligned.
 
 ### Hierarchy
+- **Statement** (600, 2.25rem/1.18, 1.875rem on phones, tracking -0.02em): the one sentence that explains the portfolio, and the largest thing on the screen. Its cause is underlined 3px in that cause's colour. On a stock page it is 1.5rem.
 - **Display** (600, 1.875rem, tracking -0.02em, tabular): the live price in the stock header.
 - **Headline** (600, 1.25rem, tracking -0.01em): the company name and empty-state headings.
 - **Title** (600, 0.875rem): symbols in rows, section headings.

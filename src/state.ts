@@ -5,11 +5,11 @@ import { MAX_STOCKS } from "./constants";
 import type { DailyClose } from "./attribution";
 import { localCurrency, tradesIn } from "./currency";
 import type { Imported, PastPrice } from "./importTrades";
-import { adjustForSplits, dayOfTrade, inOrder, lowestCash, roundPrice, settle, signedShares, STARTING_CASH, tradeProblem, type Trade } from "./ledger";
+import { adjustForSplits, dayOfTrade, inOrder, depositsFor, lowestCash, roundPrice, settle, signedShares, STARTING_CASH, tradeProblem, type Payment, type Trade } from "./ledger";
 import { isMarketOpen } from "./marketHours";
 import { buildSampleTrades, sampleSymbols } from "./samplePortfolio";
 import { supabase } from "./services/supabase";
-import { fetchDailyCloses, fetchQuotes, searchListings, type Listing, type Quote, type StockSplit, type Timeframe } from "./services/yahooFinance";
+import { fetchDailyCloses, fetchQuotes, formatYahooSymbol, searchListings, type Listing, type Quote, type StockSplit, type Timeframe } from "./services/yahooFinance";
 import { lookup } from "./portfolioMove";
 import { fromHash, type SharedMove } from "./shared";
 import { getStockExpectedCurrency, type Currency, type Stock } from "./stocks";
@@ -41,7 +41,8 @@ function write(key: string, value: unknown) {
 /** First-time visitors land on a working watchlist instead of an empty one. */
 export const starterSymbols = (currency: Currency) => [...sampleSymbols(currency), "MSFT", "GOOGL"];
 
-type Cash = { amount: number; currency: Currency };
+/** `isFunded` accounts begin with nothing, and money goes in on the days it was needed. */
+type Cash = { amount: number; currency: Currency; isFunded?: boolean };
 type GuestAccount = { trades: Trade[]; isSample: boolean; cash: Cash };
 const CASH_IN_CAD: Cash = { amount: STARTING_CASH, currency: "CAD" };
 
@@ -112,12 +113,19 @@ class StockStore {
   trades = computed(() => tradesIn(this.currency.value, this.adjustedTrades.value, this.currency.value === "CAD" ? [] : this.rates.value));
   private startedWith = signal<Cash>(this.savedGuest?.cash ?? CASH_IN_CAD);
   startingCash = computed(() => {
-    const { amount, currency } = this.startedWith.value;
+    const { amount, currency, isFunded } = this.startedWith.value;
+    if (isFunded) return 0;
     if (currency === this.currency.value || this.trades.value.length === 0) return amount;
     const rate = lookup(this.rates.value)(dayOfTrade(this.trades.value[0]));
     // Exchange rates moved between trades, so what was just enough in one currency can fall short in the other
     return Math.max(currency === "USD" ? amount * rate : amount / rate, -lowestCash(this.trades.value, 0));
   });
+  isFunded = computed(() => this.startedWith.value.isFunded === true);
+  /** Worked out with the rest of the portfolio, so they only count for the trades they were worked out from */
+  dividends = signal<{ trades: Trade[]; paid: Payment[] }>({ trades: [], paid: [] });
+  private paid = computed(() => (this.dividends.value.trades === this.trades.value ? this.dividends.value.paid : []));
+  /** What someone put in beyond the starting cash */
+  deposits = computed(() => (this.isFunded.value ? depositsFor(this.trades.value, this.paid.value) : []));
   isSample = signal(this.savedGuest?.isSample ?? false);
   /** true while there's no telling yet whether the portfolio is empty */
   isAccountLoading = signal(this.savedGuest === null);
@@ -125,7 +133,7 @@ class StockStore {
   sampleFailed = signal(false);
   /** The database keeps the cash of a signed-in account; everyone else's is worked out from their trades. */
   private accountCash = signal<number | null>(null);
-  private balance = computed(() => settle(this.trades.value, this.startingCash.value));
+  private balance = computed(() => settle(this.trades.value, [...this.deposits.value, ...this.paid.value].reduce((sum, payment) => sum + payment.amount, this.startingCash.value)));
   cash = computed(() => (this.currency.value === "CAD" ? this.accountCash.value : null) ?? this.balance.value.cash);
   positions = computed(() => this.balance.value.positions);
 
@@ -356,19 +364,30 @@ class StockStore {
       owned += signedShares(trade);
       if (owned < -1e-3) return this.showToast(`You sold some of those ${removed.symbol} shares later. Remove that sale first.`);
     }
-    if (lowestCash(tradesIn(this.currency.value, left, this.rates.value), this.startingCash.value) < -0.005) {
+    if (!this.isFunded.value && lowestCash(tradesIn(this.currency.value, left, this.rates.value), this.startingCash.value, this.paid.value) < -0.005) {
       return this.showToast("That sale paid for something you bought later. Remove that first.");
     }
     const before = this.guestAccount();
     this.showGuest({ ...before, trades: before.trades.filter((trade) => trade.id !== id), isSample: false });
     this.saveGuest();
-    this.showToast(`Removed a ${removed.symbol} trade.`, () => this.restore(before));  }
+    this.showToast(`Removed your ${removed.symbol} trade.`, () => this.restore(before));
+  }
+
+  /** The trades as they were made, in a file this app can read back in. */
+  exportTrades(): string {
+    const lines = inOrder(this.rawTrades.value).map((trade) => {
+      const stock = this.stocks.value.find(({ symbol }) => symbol === trade.symbol) ?? stockFromSymbol(trade.symbol);
+      const currency = getStockExpectedCurrency(stock.symbol, stock.sector, stock.currency);
+      const price = currency === "CAD" ? trade.price : (trade.usd ?? trade.price / lookup(this.rates.value)(dayOfTrade(trade)));
+      return [dayOfTrade(trade), formatYahooSymbol(stock.symbol, stock.sector, stock.currency), trade.trade_type === "BUY" ? "Buy" : "Sell", trade.quantity, Number(price.toFixed(4)), currency].join(",");
+    });
+    return ["Date,Symbol,Action,Quantity,Price,Currency", ...lines].join("\n");
+  }
 
   async importTrades({ trades: found }: Imported) {
     const trades = found.map(({ warning, paid, currency, ...trade }) => trade);
     const currency = this.currency.value;
-    // Enough to have paid for everything in the file
-    const cash = { amount: Math.ceil(-lowestCash(tradesIn(currency, adjustForSplits(trades, this.splits.value), this.rates.value), 0) * 100) / 100, currency };
+    const cash = { amount: 0, currency, isFunded: true };
     // The starter list is only an example, so it makes way for the real thing
     if (read<boolean>(STARTER_KEY)) {
       const symbols = new Set(trades.map((trade) => trade.symbol));
@@ -473,7 +492,7 @@ class StockStore {
     } else {
       const trade = { id: crypto.randomUUID(), created_at: past ? `${past.date}T20:00:00.000Z` : new Date().toISOString(), ...order, usd: paid.usd };
       const [adjusted] = tradesIn(this.currency.value, adjustForSplits([trade], { [stock.symbol]: past?.splits ?? [] }), this.rates.value);
-      const problem = tradeProblem(this.trades.value, adjusted, this.startingCash.value);
+      const problem = tradeProblem(this.trades.value, adjusted, this.isFunded.value ? Infinity : this.startingCash.value, this.paid.value);
       if (problem) return problem;
       if (past) this.splits.value = { ...this.splits.value, [stock.symbol]: past.splits };
       this.rawTrades.value = [...this.rawTrades.value, trade];

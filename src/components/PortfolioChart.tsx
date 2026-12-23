@@ -7,6 +7,9 @@ type PortfolioChartProps = {
   yardstick: number[];
   yardstickName: string;
   money: (amount: number) => string;
+  /** The stretch being explained, as places in `dates` */
+  range: { from: number; to: number } | null;
+  onRange: (range: { from: number; to: number } | null) => void;
 };
 
 const HEIGHT = 200;
@@ -16,10 +19,11 @@ const PADDING = { top: 12, right: 64, bottom: 24, left: 2 };
 export const dayLabel = (date: string, withYear = date.slice(0, 4) !== String(new Date().getFullYear())) =>
   new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: withYear ? "numeric" : undefined, timeZone: "UTC" });
 
-export function PortfolioChart({ dates, values, yardstick, yardstickName, money }: PortfolioChartProps) {
+export function PortfolioChart({ dates, values, yardstick, yardstickName, money, range, onRange }: PortfolioChartProps) {
   const boxRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(640);
   const [hovered, setHovered] = useState<number | null>(null);
+  const dragFrom = useRef<number | null>(null);
 
   useEffect(() => {
     const observer = new ResizeObserver(([entry]) => setWidth(Math.max(200, Math.floor(entry.contentRect.width))));
@@ -37,11 +41,22 @@ export function PortfolioChart({ dates, values, yardstick, yardstickName, money 
   const path = (series: number[]) => series.map((value, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(value).toFixed(1)}`).join("");
 
   const shown = Math.min(hovered ?? dates.length - 1, dates.length - 1);
-  const move = (index: number) => setHovered(Math.max(0, Math.min(dates.length - 1, index)));
+  const inside = (index: number) => Math.max(0, Math.min(dates.length - 1, index));
+  const dayAt = (event: PointerEvent) => inside(Math.round(((event.clientX - boxRef.current!.getBoundingClientRect().left - PADDING.left) / plotWidth) * (dates.length - 1)));
+  const select = (from: number, to: number) => onRange(from === to ? null : { from: Math.min(from, to), to: Math.max(from, to) });
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key === "ArrowLeft") move(shown - 1);
-    else if (event.key === "ArrowRight") move(shown + 1);
-    else if (event.key === "Escape") setHovered(null);
+    const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+    if (step) {
+      const to = inside(shown + step);
+      // Shift and the arrows stretch a selection, as they do in text
+      if (event.shiftKey) select((dragFrom.current ??= shown), to);
+      else dragFrom.current = null;
+      setHovered(to);
+    } else if (event.key === "Escape") {
+      dragFrom.current = null;
+      setHovered(null);
+      onRange(null);
+    }
     else return;
     event.preventDefault();
     event.stopPropagation();
@@ -66,15 +81,34 @@ export function PortfolioChart({ dates, values, yardstick, yardstickName, money 
         ref={boxRef}
         tabIndex={0}
         role="group"
-        aria-label="Account value over time. Use the arrow keys to read each day."
-        class="mt-2 cursor-crosshair"
+        aria-label="Account value over time. Use the arrow keys to read each day, with Shift to pick a stretch."
+        class="mt-2 cursor-crosshair select-none"
         style={{ touchAction: "pan-y" }}
-        onPointerMove={(event) => move(Math.round(((event.clientX - boxRef.current!.getBoundingClientRect().left - PADDING.left) / plotWidth) * (dates.length - 1)))}
+        onPointerDown={(event) => {
+          if (event.button !== 0) return;
+          boxRef.current!.setPointerCapture(event.pointerId);
+          dragFrom.current = dayAt(event);
+        }}
+        onPointerMove={(event) => {
+          const day = dayAt(event);
+          setHovered(day);
+          if (dragFrom.current !== null && event.buttons > 0 && day !== dragFrom.current) select(dragFrom.current, day);
+        }}
+        onPointerUp={(event) => {
+          // A click without a drag goes back to the whole period
+          if (dragFrom.current === dayAt(event)) onRange(null);
+          dragFrom.current = null;
+        }}
+        onPointerCancel={() => (dragFrom.current = null)}
         onPointerLeave={() => setHovered(null)}
-        onBlur={() => setHovered(null)}
+        onBlur={() => {
+          dragFrom.current = null;
+          setHovered(null);
+        }}
         onKeyDown={onKeyDown}
       >
         <svg width="100%" height={HEIGHT} viewBox={`0 0 ${width} ${HEIGHT}`} class="block" aria-hidden="true">
+          {range && <rect x={x(range.from)} y={PADDING.top} width={x(range.to) - x(range.from)} height={plotHeight} class="fill-ink/10" />}
           {[0, 0.5, 1].map((step) => {
             const value = low + (high - low) * step;
             return (
@@ -98,6 +132,15 @@ export function PortfolioChart({ dates, values, yardstick, yardstickName, money 
           <text x={PADDING.left + plotWidth} y={HEIGHT - 6} text-anchor="end" class="fill-ink-subtle text-2xs">{dayLabel(dates[dates.length - 1])}</text>
         </svg>
       </div>
+      <p class="mt-1 text-xs text-ink-subtle">
+        {range ? (
+          <button type="button" onClick={() => onRange(null)} class="underline decoration-ink-faint underline-offset-[3px] hover:text-ink">
+            Back to the whole period
+          </button>
+        ) : (
+          "Drag across the chart to explain any stretch of it."
+        )}
+      </p>
     </figure>
   );
 }

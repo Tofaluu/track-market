@@ -15,6 +15,8 @@ export type MoneyParts = {
 
 export type HoldingDay = MoneyParts & {
   date: string;
+  /** Paid out that day. Already counted in the parts above. */
+  dividends: number;
   /** What the shares were worth at the end of the day */
   worth: number;
   /** The company's own part as a multiple of its usual size that day */
@@ -27,6 +29,8 @@ export type HoldingInput = {
   trades: Trade[];
   closes: DailyClose[];
   days: DaySplit[];
+  /** Per share, in the stock's currency. `days` must be split with them counted too. */
+  dividends?: { date: string; amount: number }[];
   /** From the stock's currency to the account's, or null when they're the same */
   rates: DailyClose[] | null;
   /** Broad funds move with the market by definition */
@@ -58,15 +62,16 @@ export function lookup(series: DailyClose[]): (date: string) => number {
 }
 
 /** What a holding gained or lost each trading day since it was first bought, in the account's currency. */
-export function holdingHistory({ trades, closes, days, rates, isBroadFund }: HoldingInput): HoldingDay[] {
+export function holdingHistory({ trades, closes, days, dividends = [], rates, isBroadFund }: HoldingInput): HoldingDay[] {
   if (trades.length === 0 || closes.length === 0) return [];
   const priceOn = lookup(closes);
   const rateOn = rates ? lookup(rates) : () => 1;
   const orders = trades.map((trade) => ({ day: dayOfTrade(trade), shares: signedShares(trade), price: trade.price })).sort((a, b) => a.day.localeCompare(b.day));
 
+  const paidBetween = (from: string, date: string) => dividends.reduce((sum, paid) => (paid.date > from && paid.date <= date ? sum + paid.amount : sum), 0);
   // Days too early to split, or that one exchange was closed on, still count: as the stock's own move
   const plain = (from: string, date: string) => {
-    const total = priceOn(date) / priceOn(from) - 1;
+    const total = (priceOn(date) + paidBetween(from, date)) / priceOn(from) - 1;
     return { from, date, total, market: 0, sector: 0, own: total, usual: Infinity, follows: 0, marketMove: 0, sectorMove: 0 };
   };
   const first = days[0]?.from;
@@ -94,7 +99,7 @@ export function holdingHistory({ trades, closes, days, rates, isBroadFund }: Hol
 
   const openingValue = priceOn(dates[0]) * rateAt(dates[0]);
   const openingTiming = settleUpTo(dates[0], openingValue);
-  if (next > 0) history.push({ ...NO_PARTS, timing: openingTiming, date: dates[0], worth: shares * openingValue, strays: 0, isSplit: false });
+  if (next > 0) history.push({ ...NO_PARTS, timing: openingTiming, dividends: 0, date: dates[0], worth: shares * openingValue, strays: 0, isSplit: false });
 
   for (const step of steps) {
     if (next === 0 && orders[0].day > step.date && step.date !== lastDate) continue;
@@ -102,15 +107,17 @@ export function holdingHistory({ trades, closes, days, rates, isBroadFund }: Hol
     const [priceBefore, priceAfter] = [priceOn(step.from), priceOn(step.date)];
     const [rateBefore, rateAfter] = [rateAt(step.from), rateAt(step.date)];
     const base = held * priceBefore * rateBefore;
-    const move = priceAfter / priceBefore - 1;
+    const paid = paidBetween(step.from, step.date);
+    const move = (priceAfter + paid) / priceBefore - 1;
     const parts = isBroadFund
       ? { market: base * move, sector: 0, own: 0 }
       : { market: base * step.market, sector: base * step.sector, own: base * (move - step.market - step.sector) };
     const timing = settleUpTo(step.date, priceAfter * rateAfter);
     history.push({
       ...parts,
-      currency: held * priceAfter * (rateAfter - rateBefore),
+      currency: held * (priceAfter + paid) * (rateAfter - rateBefore),
       timing,
+      dividends: held * paid * rateAfter,
       date: step.date,
       worth: shares * priceAfter * rateAfter,
       strays: held > 0 && !isBroadFund ? Math.abs(step.own) / step.usual : 0,
@@ -142,14 +149,42 @@ function tailOf(z: number): number {
   const tail = t * (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
   return Math.min(1, 2 * tail * (Math.exp((-z * z) / 2) / Math.sqrt(2 * Math.PI)));
 }
+const DAYS_A_YEAR = 250;
+/** Someone with no skill at all should be told "hard to put down to luck" less than 1 time in 20, however often they look. */
+const CLEAR = Math.log(20);
+
+export type Verdict = {
+  /** How often plain chance would move these companies' own parts at least this far, from 0 to 1 */
+  chance: number;
+  /** Too far for luck, even counting every day someone could have looked and stopped there */
+  isClear: boolean;
+  /** How many more years at this pace before it would be clear, or null when that's over MOST_YEARS */
+  yearsToTell: number | null;
+};
+export const MOST_YEARS = 30;
+
 /**
- * How often plain chance would move these companies' own parts at least this far, from 0 to 1, or null when there's
- * too little to judge. Adding the holdings up day by day first means companies that move together count as one bet.
+ * Whether the companies' own parts add up to more than luck, or null when there's too little to judge. Adding the
+ * holdings up day by day first means companies that move together count as one bet.
  */
-export function chanceOf(days: HoldingDay[]): number | null {
+export function judge(days: Pick<HoldingDay, "date" | "own" | "isSplit">[]): Verdict | null {
   const byDate = new Map<string, number>();
   for (const day of days) if (day.isSplit) byDate.set(day.date, (byDate.get(day.date) ?? 0) + day.own);
   const moves = [...byDate.values()];
-  const spread = Math.sqrt(moves.reduce((sum, move) => sum + move ** 2, 0));
-  return moves.length < 15 || spread === 0 ? null : tailOf(Math.abs(moves.reduce((sum, move) => sum + move, 0)) / spread);
+  const total = moves.reduce((sum, move) => sum + move, 0);
+  const variance = moves.reduce((sum, move) => sum + move ** 2, 0);
+  if (moves.length < 15 || variance === 0) return null;
+
+  // A chance worked out for one fixed day comes up small sooner or later for anyone who keeps checking. This is
+  // Robbins' mixture bound, which holds for all days at once. A ninth of a year's variance makes it sharpest at a year.
+  const prior = ((variance / moves.length) * DAYS_A_YEAR) / 9;
+  const isClearAfter = (times: number) => {
+    const spread = variance * times + prior;
+    return Math.log(prior / spread) / 2 + (total * times) ** 2 / (2 * spread) >= CLEAR;
+  };
+  const isClear = isClearAfter(1);
+  let yearsToTell: number | null = isClear ? 0 : null;
+  const soFar = moves.length / DAYS_A_YEAR;
+  for (let more = 0.25; yearsToTell === null && more <= MOST_YEARS; more += 0.25) if (isClearAfter(1 + more / soFar)) yearsToTell = more;
+  return { chance: tailOf(Math.abs(total) / Math.sqrt(variance)), isClear, yearsToTell };
 }

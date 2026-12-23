@@ -54,16 +54,37 @@ If it's right, blind picks should come out rarer than 5% about 5% of the time. T
 
 It holds for ordinary portfolios. For one crowded into a single sector it's too quick to call a result unusual. All the picks share the same 18 months, so these are not 2,000 independent tests.
 
+### Looking more than once
+
+That figure is right for one day picked in advance. Nobody uses an app that way: they look again and again, and a number that wanders will dip under 5% sooner or later. So the words above it ("Hard to put down to luck") don't come from it. They use Robbins' mixture bound, which limits the chance of *ever* being wrong, on any day someone looks, to 5%. The same bound gives "at this pace it would take about 6 more years to tell".
+
+The script plays 400 blind pickers who check every day for a year:
+
+| Picked blindly | Ever under 5% | Ever told it's not luck |
+| --- | --- | --- |
+| 1 company | 28.2% | 2.3% |
+| 6 companies | 35.5% | 0.5% |
+| 6 in one sector | 47.3% | 0.8% |
+
+The bound assumes the size of the daily swings is known. The app estimates it from the same days, so the 5% is not a strict guarantee, which is why it's checked here.
+
 An earlier version added up each company's usual swing as if they were all independent. It called 14% of single-sector portfolios unusual over 126 days, which is why it was replaced.
 
 ## What it rides on
 
 The app replays the past year with today's holdings and splits each day as above. A source's share is how much it moves together with the whole portfolio, divided by the portfolio's own variance, so the shares add up to 100%. The "10% drop" figure is the average of how strongly each stock follows its market, weighted by what it's worth. Exchange rates and cash are left out.
 
+## Dividends and money put in
+
+The portfolio counts dividends, by Yahoo's ex-dividend dates and before tax. Each stock, its market and its sector are split with their dividends put back in, so a payout isn't mistaken for a bad day. They arrive as cash. The index fund it's compared with has its own reinvested. An account saved in the database pays no dividends, so it's compared without them.
+
+An imported file says what was bought, not when money was deposited. The app assumes money went in on the day the cash ran short, and that sales stayed as cash. Percentages are the gain over everything put in.
+
 ## What it can't tell you
 
 - **It describes, it doesn't prove.** The parts show what a stock moved along with, not what caused the move.
 - **Long stretches exaggerate.** Each day's parts are scaled by what the stock was worth that day, so over years the market's part of a stock that has grown tenfold dwarfs what the market did. The chart splits a year at most, and shows the market's own move beside its part.
 - **Habits change.** A company that has just changed its business is still judged by last year's behaviour.
-- **Dividends are left out**, so a stock's ex-dividend day shows a small drop of its own.
+- **A stock's own page follows its price**, so an ex-dividend day shows a small drop of its own there. Dividends are given beside it.
+- **Some sectors have no fund.** Canadian telecoms are compared with the market alone, and the app says so. Canadian healthcare and consumer companies are compared with worldwide funds.
 - **Bitcoin stands in for a sector** for Coinbase and Strategy, because they follow it more closely than any fund of companies.
