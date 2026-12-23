@@ -251,6 +251,15 @@ export function holdingMove(input: HoldingInput): HoldingMove {
 }
 
 /**
+ * What money left alone in a fund came to, on each day after `from` and up to `to`. `growth` has dividends put back in.
+ * `start` was there from the beginning, or from the close of `from`, and each deposit joins on its day.
+ */
+export function heldIn(growth: number[], start: number, deposits: number[], from = -1, to = growth.length - 1): number[] {
+  let units = start / growth[Math.max(0, from)];
+  return growth.slice(from + 1, to + 1).map((worth, i) => (units += deposits[from + 1 + i] / worth) * worth);
+}
+
+/**
  * What the account would be worth on each date with one fund in place of everything it held. Every buy spends the same
  * share of its cash and every sale sells the same share of what that buy became, so it can never sell what it hasn't got.
  */

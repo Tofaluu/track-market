@@ -2,6 +2,7 @@
 import { useState } from "preact/hooks";
 import { formatPart } from "../explainMove";
 import { companyName, formatMoney, formatPrice } from "../format";
+import { isGone } from "../stocks";
 import { dayOfTrade, inOrder, type Trade } from "../ledger";
 import { totalOf } from "../portfolioMove";
 import type { HoldingMoves, PortfolioMoves } from "../portfolio";
@@ -53,7 +54,7 @@ export function TradeHistory({ holdings }: { holdings: PortfolioMoves["holdings"
       <ul class="mt-2 divide-y divide-line border-y border-line">
         {trades.slice(0, showsAll ? undefined : FIRST_SHOWN).map((trade) => {
           const holding = bySymbol.get(trade.symbol);
-          const next = holding && since(trade, holding);
+          const next = holding && !isGone(trade.symbol) ? since(trade, holding) : undefined;
           const name = holding ? companyName(holding.stock.name) : trade.symbol;
           return (
             <li key={trade.id} class="group flex items-center gap-3 py-2.5">

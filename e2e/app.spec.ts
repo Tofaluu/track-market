@@ -15,7 +15,7 @@ async function drag(page: Page, from: number, to: number) {
 
 test("a first visit explains the sample portfolio without signing in", async ({ page }) => {
   await openApp(page);
-  await expect(page.getByText("This is a sample portfolio")).toBeVisible();
+  await expect(page.getByText("This sample portfolio")).toBeVisible();
   await expect(page.getByText(/Chance alone would move them that far/)).toBeVisible();
   await page.getByRole("button", { name: "Latest day" }).click();
   const why = page.getByRole("region", { name: "Why it moved" });
@@ -166,7 +166,7 @@ test("a broker's file becomes a portfolio, and the sample can be brought back", 
   await expect(holdings.getByRole("row", { name: /NVDA/ })).toBeVisible();
   await expect(holdings.getByRole("row", { name: /KO/ })).toHaveCount(0);
   await page.getByRole("button", { name: "Show the sample" }).click();
-  await expect(page.getByText("This is a sample portfolio")).toBeVisible();
+  await expect(page.getByText("This sample portfolio")).toBeVisible();
   await page.getByRole("button", { name: "Undo" }).click();
   await page.getByRole("button", { name: "Trades", exact: true }).click();
   await expect(page.getByText("Bought 10 NVIDIA at $100.00")).toBeVisible();
@@ -229,7 +229,7 @@ test.describe("in the United States", () => {
 
   test("the account is counted in US dollars", async ({ page }) => {
     await openApp(page);
-    await expect(page.getByText(/the same money in VT/)).toBeVisible();
+    await expect(page.getByText(/the same money left in VT/)).toBeVisible();
     await page.getByRole("button", { name: "Start empty" }).click();
     await page.getByRole("button", { name: /^NVDA/ }).click();
     await page.getByRole("button", { name: "Trade", exact: true }).click();
@@ -371,4 +371,17 @@ test("showing the account in the other currency only converts it", async ({ page
   const cad = await worth();
   await page.getByRole("button", { name: "USD", exact: true }).click();
   await expect.poll(async () => Math.abs((await worth()) - cad / 1.4)).toBeLessThan(0.02);
+});
+
+test("a company that was bought out keeps the profit the file shows", async ({ page }) => {
+  await openApp(page);
+  await page.getByRole("button", { name: "USD", exact: true }).click();
+  await page.getByRole("button", { name: "Import my trades" }).click();
+  await page.getByLabel("Trades as CSV").fill("Date,Symbol,Action,Quantity,Price,Currency\n2026-03-04,VMW,Buy,10,118,USD\n2026-09-02,VMW,Sell,10,150,USD\n2026-10-01,KO,Buy,1,95,USD");
+  await page.route(/\/chart\/VMW/, (route) => route.fulfill({ json: { chart: { result: null } } }));
+  await page.getByRole("button", { name: "Read trades" }).click();
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  const row = page.getByRole("row", { name: /VMW/ });
+  await expect(row).toContainText("Not listed any more");
+  await expect(row).toContainText("+$320.00");
 });

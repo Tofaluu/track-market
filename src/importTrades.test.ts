@@ -148,7 +148,7 @@ describe("buildTrades", () => {
     const { trades, skipped, splits } = await buildTrades([row("2014-03-03", "BUY", 50), row("2025-01-06", "SELL", 104.312)], new Date("2026-01-05"));
     expect(skipped).toEqual([]);
     const combined = combine([], trades, splits);
-    expect(combined.trades).toMatchObject([{ quantity: 100, usd: 50, warning: expect.stringContaining("before the prices start") }, { trade_type: "SELL", quantity: expect.closeTo(100, 9) }]);
+    expect(combined.trades).toMatchObject([{ quantity: 100, usd: 50, warning: expect.stringContaining("looks back 9 years") }, { trade_type: "SELL", quantity: expect.closeTo(100, 9) }]);
     expect(combined.leftOut).toEqual(["4.312 KO (sold more than the file shows being bought)"]);
   });
 

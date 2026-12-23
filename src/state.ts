@@ -12,7 +12,7 @@ import { supabase } from "./services/supabase";
 import { appSymbol, fetchDailyCloses, fetchQuotes, formatYahooSymbol, searchListings, type Listing, type Quote, type StockSplit, type Timeframe } from "./services/yahooFinance";
 import { lookup } from "./portfolioMove";
 import { fromHash, type SharedMove } from "./shared";
-import { getStockExpectedCurrency, type Currency, type Stock } from "./stocks";
+import { GONE, isGone, getStockExpectedCurrency, type Currency, type Stock } from "./stocks";
 import { newStock, stockFromSymbol } from "./tickerDatabase";
 
 type Toast = { message: string; undo?: () => void };
@@ -331,6 +331,7 @@ class StockStore {
   private known = read<Record<string, Stock>>(KNOWN_KEY) ?? {};
   /** A stock that was traded, whether or not it's still on the watchlist. */
   async stockOf(symbol: string): Promise<Stock> {
+    if (isGone(symbol)) return newStock({ symbol, name: symbol.slice(0, -GONE.length), sector: "" });
     const stock = this.stocks.peek().find((listed) => listed.symbol === symbol) ?? this.known[symbol] ?? (await findStock(symbol));
     if (stock.sector && !this.known[symbol]) write(KNOWN_KEY, (this.known = { ...this.known, [symbol]: { ...stock, synced: false } }));
     return stock;
@@ -343,7 +344,7 @@ class StockStore {
 
   private async listStocks(symbols: string[]) {
     const isListed = (symbol: string) => this.stocks.value.some((stock) => stock.symbol === symbol);
-    const found = await Promise.all([...new Set(symbols)].filter((symbol) => !isListed(symbol)).map(findStock));
+    const found = await Promise.all([...new Set(symbols)].filter((symbol) => !isListed(symbol) && !isGone(symbol)).map(findStock));
     const missing = found.filter((stock) => !isListed(stock.symbol));
     if (missing.length === 0) return;
     this.stocks.value = [...this.stocks.value, ...missing];
@@ -425,6 +426,7 @@ class StockStore {
   /** The trades as they were made, in a file this app can read back in. */
   exportTrades(): string {
     const lines = inOrder(this.rawTrades.value).map((trade) => {
+      if (isGone(trade.symbol)) return [dayOfTrade(trade), trade.symbol.slice(0, -GONE.length), trade.trade_type === "BUY" ? "Buy" : "Sell", trade.quantity, Number((trade.usd ?? trade.price).toFixed(4)), trade.usd ? "USD" : "CAD"].join(",");
       const stock = this.stocks.value.find(({ symbol }) => symbol === trade.symbol) ?? this.known[trade.symbol] ?? stockFromSymbol(trade.symbol);
       const currency = getStockExpectedCurrency(stock.symbol, stock.sector, stock.currency);
       const price = currency === "CAD" ? trade.price : (trade.usd ?? trade.price / lookup(this.rates.value)(dayOfTrade(trade)));

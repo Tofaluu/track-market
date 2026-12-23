@@ -5,6 +5,7 @@ import { formatPrice } from "../format";
 import { adjustForSplits, dayOfTrade, settle } from "../ledger";
 import { store } from "../state";
 import { formatYahooSymbol } from "../services/yahooFinance";
+import { GONE } from "../stocks";
 import { Dialog, DialogHeader } from "./Dialog";
 import { shareCount } from "./TradeHistory";
 import { btn, input, segment, segmented, size } from "./ui";
@@ -112,7 +113,7 @@ export function ImportDialog() {
                   <tr key={trade.id}>
                     <td class="px-3 py-2 align-top whitespace-nowrap tabular-nums">{dayOfTrade(trade)}</td>
                     <td class="py-2 align-top text-ink-soft">
-                      {trade.isTransfer ? (trade.trade_type === "BUY" ? "Moved in" : "Moved out") : trade.trade_type === "BUY" ? "Buy" : "Sell"} {shareCount(trade.quantity)} <span class="font-medium text-ink">{trade.symbol}</span>
+                      {trade.isTransfer ? (trade.trade_type === "BUY" ? "Moved in" : "Moved out") : trade.trade_type === "BUY" ? "Buy" : "Sell"} {shareCount(trade.quantity)} <span class="font-medium text-ink">{trade.symbol.replace(GONE, "")}</span>
                       <span class="text-ink-subtle"> {/\.(TO|V|NE|CN)$/.test(formatYahooSymbol(trade.symbol)) ? "Canada" : "US"}</span>
                       {trade.warning && <span class="block text-down">{trade.warning}</span>}
                       {trade.isFarOff && (

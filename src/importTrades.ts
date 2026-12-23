@@ -3,7 +3,7 @@
 import { adjustForSplits, inOrder, roundPrice, signedShares, type Trade } from "./ledger";
 import { lookup } from "./portfolioMove";
 import { appSymbol, fetchDailyCloses, fetchDailyHistory, fetchAllSplits, formatYahooSymbol, type StockSplit } from "./services/yahooFinance";
-import { getStockExpectedCurrency, type Currency } from "./stocks";
+import { GONE, getStockExpectedCurrency, type Currency } from "./stocks";
 
 export type ImportRow = {
   date: string;
@@ -133,6 +133,7 @@ export function readTrades(text: string, readsDayFirst = false): { rows: ImportR
   // Some brokers split "Trade" and "BUY" over two type columns
   const named = (names: string[]) => header.flatMap((cell, i) => (names.some((name) => squash(name) === squash(cell)) ? [i] : []));
   const actionColumns = named(COLUMNS.action).length > 0 ? named(COLUMNS.action) : named(["activity description", "transaction description", "description"]);
+  const describedIn = named(["activity description", "transaction description", "description"]);
   // Others give no action, but show shares sold as negative
   const isSigned = actionColumns.length === 0 && body.some((row) => numberIn(row[at.quantity]) < 0);
   if (actionColumns.length === 0 && !isSigned && !isStatement) throw new Error("That file has no Action column saying which trades are buys and sells.");
@@ -161,14 +162,17 @@ export function readTrades(text: string, readsDayFirst = false): { rows: ImportR
     const number = (column: Column) => numberIn(cell(column), separator === ";");
     if (/cancel|reject|expired|pending|fail/i.test(cell("status")) || (cell("kind") && !/^(stocks?|stk|equity|etf)$/i.test(cell("kind")))) return [];
     const quantity = Math.abs(number("quantity"));
-    const actions = actionColumns.map((at) => (row[at] ?? "").replace(/_/g, " "));
+    // Merrill leaves the type blank and starts the description with it
+    const says = actionColumns.some((at) => row[at]?.trim()) ? actionColumns : [...actionColumns, ...describedIn];
+    const actions = says.map((at) => (row[at] ?? "").replace(/_/g, " "));
     const isTransfer = actions.some((action) => TRANSFER.test(action)) && !actions.some((action) => /^(you )?(buy|bought|sell|sold)\b/i.test(action));
     const isGrant = actions.some((action) => GRANT.test(action)) && actions.every((action) => sideOf(action) === null);
-    const trade_type = isTransfer || isGrant ? transferSide(actions.join(" "), number("quantity")) : actionColumns.length === 0 ? (number("quantity") < 0 ? "SELL" : "BUY") : (actionColumns.map((i) => sideOf(row[i] ?? "")).find((side) => side !== null) ?? null);
-    const date = dateIn(cell("date"), dayFirst);
+    const trade_type = isTransfer || isGrant ? transferSide(actions.join(" "), number("quantity")) : actionColumns.length === 0 ? (number("quantity") < 0 ? "SELL" : "BUY") : (says.map((i) => sideOf(row[i] ?? "")).find((side) => side !== null) ?? null);
+    // Schwab writes the day it settled first: "07/02/2025 as of 07/01/2025"
+    const date = dateIn(cell("date").replace(/^.* as of /i, ""), dayFirst);
     const symbol = cell("symbol").toUpperCase().replace(/^(TSX|TSE|NYSE|NASDAQ):/, "").replace(/^\./, "").replace(/[ /]/, ".").replace(/^DLR[.-]U(\.TO)?$/, "DLR.U");
     if (!trade_type && date && quantity > 0 && /^[A-Z][A-Z0-9.-]{0,9}$/.test(symbol) && !actions.some((action) => NOT_SHARES.test(action)) && actions.some(Boolean)) {
-      unread.push(`${quantity} ${symbol} on ${date} (“${actions.find(Boolean)}” isn’t something TrackMarket can read)`);
+      unread.push(`${quantity} ${symbol}${actions.some((action) => /^(bto|sto|btc|stc|oexp|oasgn|oexcs|oca)$/i.test(action)) ? " option" : ""} on ${date} (“${actions.find(Boolean)}” isn’t something TrackMarket can read)`);
       return [];
     }
     if (!trade_type || !date || !(quantity > 0) || !/^[A-Z0-9.^-]{1,12}$/.test(symbol)) return [];
@@ -319,6 +323,28 @@ export async function buildTrades(rows: ImportRow[], now = new Date()): Promise<
   };
 
   const trades: ImportedTrade[] = [];
+  /** Shares bought and all sold again need no prices but the file's own. Returns false when that's not what these are. */
+  const keepGone = (group: ImportRow[]) => {
+    const inTime = [...group].sort((a, b) => a.date.localeCompare(b.date) || (a.trade_type === "BUY" ? -1 : 1));
+    let owned = 0;
+    const isWhole = inTime.every((row) => row.price && !row.isTransfer && !row.isGrant && row.date >= oldest && row.date <= today && (owned += row.trade_type === "BUY" ? row.quantity : -row.quantity) >= -1e-3);
+    if (!isWhole || Math.abs(owned) > 1e-3) return false;
+    for (const row of inTime) {
+      const [paid, currency] = [row.price!, row.currency ?? "USD"];
+      trades.push({
+        id: `import-${ids.get(row)}`,
+        created_at: `${row.date}T20:00:00.000Z`,
+        symbol: row.symbol + GONE,
+        trade_type: row.trade_type,
+        quantity: row.quantity,
+        ...inBoth(paid + ((row.trade_type === "BUY" ? 1 : -1) * (row.fee ?? 0)) / row.quantity, currency, rateOn(row.date)),
+        paid,
+        currency,
+        warning: "Not listed any more, so only your own prices count",
+      });
+    }
+    return true;
+  };
   await Promise.all(
     [...groups.values()].map(async (group) => {
       const all = candidatesFor(group[0]);
@@ -330,6 +356,7 @@ export async function buildTrades(rows: ImportRow[], now = new Date()): Promise<
       // Only then the smaller Canadian exchanges, which few files need
       if (listed.length === 0 && !group[0].symbol.includes(".")) listed = await findListed([".V", ".NE", ".CN"].map((exchange) => ({ symbol: group[0].symbol + exchange, priced: group[0].currency ?? "CAD" })));
       if (listed.length === 0) {
+        if (keepGone(group)) return;
         unpriced.add(group[0].symbol);
         skipped.add(`${group[0].symbol} (no prices: taken over, delisted, or not a US or Canadian stock)`);
         return;
@@ -348,11 +375,14 @@ export async function buildTrades(rows: ImportRow[], now = new Date()): Promise<
       const isGuess = best.error === null && listed.length > 1 && !group[0].currency;
 
       const allSplits = group.some((row) => row.date < oldest) ? await fetchAllSplits(formatYahooSymbol(symbol)) : [];
+      // Another company can have taken over the letters of one that failed
+      const beforeListed = group.filter((row) => row.date <= today && row.date >= oldest && !closeOn(histories.get(symbol)!, row.date));
+      const gone = new Set(beforeListed.length > 0 && keepGone(beforeListed) ? beforeListed : []);
       for (const row of group) {
+        if (gone.has(row)) continue;
         const isOld = row.date < oldest;
         const close = closeOn(histories.get(symbol)!, isOld ? oldest : row.date);
         if (row.date > today || !close) {
-          // Another company can have taken over the letters of one that failed
           if (row.date <= today) unpriced.add(row.symbol);
           skipped.add(`${row.symbol} on ${row.date} (${row.date > today ? "in the future" : "no price that day"})`);
           continue;
@@ -366,7 +396,7 @@ export async function buildTrades(rows: ImportRow[], now = new Date()): Promise<
         const [paid, currency] = row.price === undefined || isOld ? [close.price, native] : [row.price, priced];
         const error = isOld ? null : errorOf(row, best.candidate);
         const warning = isOld
-          ? `Traded on ${row.date}, before the prices start, so it counts from ${close.date}`
+          ? `Traded on ${row.date}. TrackMarket looks back ${OLDEST_YEARS} years, so it counts from the price on ${close.date}`
           : row.isTransfer && row.trade_type === "SELL"
             ? undefined
           : row.isTransfer

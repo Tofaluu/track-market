@@ -16,7 +16,7 @@ export function SharedView({ move }: { move: SharedMove }) {
     { name: "The companies themselves", part: parts.own, cause: "company" },
     { name: currency === "CAD" ? "US dollar" : "Canadian dollar", part: parts.currency },
     { name: "Trade timing and fees", part: parts.timing },
-    { name: "Too early to split", part: parts.unknown },
+    { name: "Couldn’t be split", part: parts.unknown },
   ];
   return (
     <div class="h-full overflow-y-auto">
@@ -25,7 +25,7 @@ export function SharedView({ move }: { move: SharedMove }) {
         <p class="mt-3 text-3xl leading-tight font-semibold tracking-[-0.02em] sm:text-4xl sm:leading-[1.18] text-balance text-ink"><Headline said={explainShared(move, when)} /></p>
         {versus !== null && Math.abs(versus) >= 0.0005 && (
           <p class="mt-2 text-sm text-ink-muted">
-            {formatPart(Math.abs(versus)).slice(1)} {versus > 0 ? "better" : "worse"} than the same money in {yardstick}, one fund that holds the whole world’s stocks.
+            {formatPart(Math.abs(versus)).slice(1)} {versus > 0 ? "better" : "worse"} than the same money left in {yardstick}, one fund that holds the whole world’s stocks.
           </p>
         )}
         <div class="mt-8">

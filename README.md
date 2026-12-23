@@ -15,6 +15,7 @@
 - **Explains any stretch of a chart.** Drag across a drop and see what caused it. The blue line is the market and sector alone, the shaded gap is what the company did itself, and circles mark its unusual days.
 - **Points to the news only when there is some to find.** When a company moves far more than it usually does on its own, its recent headlines appear beside it.
 - **Tells skill from luck.** Your picks added $2,000 beyond their markets and sectors. Chance alone would do that 76% of the time, and it says so, along with how many more years it would take to tell. It holds up even if you check every day.
+- **Says what your decisions cost.** The gap to one world index fund, split into what your picks did and what selling and holding cash did.
 - **Puts you among 1,000 people who picked blindly.** Each one put the same money in the same sectors on the same days, but drew the companies at random. One dot each, and a line where you landed.
 - **Warns you before you double up.** Before you buy, it says how much the stock moves with what you already own, and what it would do to your biggest bet.
 - **Shows what you're really betting on.** Six stocks can still be one bet. It works out how much of your daily swings come from the market, each sector and each company, and what a 10% market drop would usually do to you.

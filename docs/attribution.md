@@ -102,7 +102,9 @@ Fees in the file are added to what a trade cost, and show under "Trade timing an
 
 If any price can't be loaded, including a sector fund's, nothing is shown. Leaving the fund out would quietly move its part onto the company.
 
-"The same money in VT" is an account that gets the same deposits. Each buy spends the same *share* of its cash as yours did, and each sale sells the same share of what that buy became. Copying the dollar amounts instead breaks once you sell a big winner: the fund never grew that much, so the account would sell shares it doesn't have, and its value goes below zero. Tests check that it can't, and that an account holding only the fund matches it exactly.
+"The same money left in VT" puts every deposit into the fund on the day it arrived and never touches it, with dividends reinvested. A second account explains the gap: it buys and sells the fund whenever you bought and sold anything. You against that one is what your picks did. That one against the fund left alone is what selling and holding cash did, including sale money you may really have spent elsewhere.
+
+In that second account, each buy spends the same *share* of its cash as yours did, and each sale sells the same share of what that buy became. Copying the dollar amounts instead breaks once you sell a big winner: the fund never grew that much, so the account would sell shares it doesn't have, and its value goes below zero. Tests check that it can't, and that an account holding only the fund matches it exactly.
 
 ## What it can't tell you
 
@@ -110,7 +112,7 @@ If any price can't be loaded, including a sector fund's, nothing is shown. Leavi
 - **Long stretches multiply.** Up to about half a year, a stock's parts add up to its move. Past that, sums stop making sense (a part can come to −293%), so the page shows what each part multiplied the price by: the market alone, then its sector on top, then the company. The first two together are where the price would be without the company, which is also the dashed line on the chart.
 - **Habits change.** A company that has just changed its business is still judged by last year's behaviour.
 - **A stock's own page follows its price**, so an ex-dividend day shows a small drop of its own there. Dividends are given beside it.
-- **New listings start unexplained.** A split needs about six months of prices, so what a stock did before that is shown as "Too early to split" and not credited to the company.
+- **New listings start unexplained.** A split needs about six months of prices, so what a stock did before that is shown as "Couldn't be split" and not credited to the company.
 - **Leaning funds aren't the market.** Funds of a whole market count as the market. Ones that lean one way, like the Nasdaq 100 or small companies, are split into the market and their own part.
 - **World funds hide some currency.** A fund like VT or XEQT holds stocks in dozens of currencies, and all of its movement counts as the market. Canadian funds holding only US stocks, like VFV, do have their US dollar part taken out, unless they hedge it.
 - **Some sectors have no fund.** Canadian telecoms are compared with the market alone, and the app says so. Canadian healthcare and consumer companies are compared with worldwide funds.

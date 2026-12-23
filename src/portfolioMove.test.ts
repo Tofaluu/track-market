@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { asHeld, splitDays, withDividends, type DailyClose } from "./attribution";
 import { adjustForSplits, depositsFor, settle, STARTING_CASH, tradeProblem, type Trade } from "./ledger";
-import { addParts, holdingHistory, holdingMove, judge, lotsOf, sameMoneyIn, totalOf, cashMoves, yearlyReturn } from "./portfolioMove";
+import { addParts, holdingHistory, holdingMove, judge, lotsOf, sameMoneyIn, totalOf, cashMoves, yearlyReturn, heldIn } from "./portfolioMove";
 
 function wander(seed: number, start: number, size: number, days = 300): DailyClose[] {
   let state = seed;
@@ -256,5 +256,13 @@ describe("yearlyReturn", () => {
   });
   it("says nothing before a year is up", () => {
     expect(yearlyReturn([{ date: "2024-01-01", amount: 100 }], { date: "2024-06-01", amount: 150 })).toBeNull();
+  });
+});
+
+describe("heldIn", () => {
+  it("leaves every deposit in the fund from its day", () => {
+    expect(heldIn([10, 20, 40], 100, [0, 50, 0])).toEqual([100, 250, 500]);
+    // From the second close, only what was there then
+    expect(heldIn([10, 20, 40], 100, [0, 50, 0], 1)).toEqual([200]);
   });
 });

@@ -70,8 +70,8 @@ export function explainMove(split: Explained, company: string, benchmarks: Bench
 export function describeFollowing(split: Stretch, company: string, benchmarks: Benchmarks): string {
   const { marketMove, follows } = split;
   const itself = `${benchmarks.market.name} itself ${Math.abs(marketMove) < 0.0005 ? "was flat" : `${marketMove > 0 ? "rose" : "fell"} ${Math.abs(marketMove * 100).toFixed(1)}%`}`;
-  if (follows < 0.1) return `${itself}. ${company} doesn’t usually follow it.`;
-  return `${itself}. ${company} usually moves ${follows > 0.9 && follows < 1.1 ? "about as much" : `about ${follows.toFixed(1)} times as much`}.`;
+  if (follows < 0.1) return `${itself}. ${company} hardly followed it in the year before.`;
+  return `${itself}. In the year before, ${company} moved ${follows > 0.9 && follows < 1.1 ? "about as much" : `about ${follows.toFixed(1)} times as much`}.`;
 }
 
 /** The same for a whole portfolio, in dollars. `contrast` is said when nothing did most of it. `money` writes an amount without its sign. */
@@ -85,7 +85,7 @@ export function explainPortfolio(parts: MoneyParts, before: number, when: string
       { size: parts.own, cause: "company" as const, text: "mostly your companies themselves" },
       { size: parts.currency, cause: undefined, text: `mostly ${currency}` },
       { size: parts.timing, cause: undefined, text: "mostly the timing of your trades" },
-      { size: parts.unknown, cause: undefined, text: "mostly from before it could be split" },
+      { size: parts.unknown, cause: undefined, text: "mostly from stocks that couldn’t be split" },
     ],
     Math.sign(total),
   );

@@ -55,7 +55,7 @@ test("a signed-in visitor sees their own account, not the sample", async ({ page
   const holdings = page.getByRole("region", { name: "Holdings" });
   await expect(holdings.getByRole("row", { name: /RY/ })).toContainText("20 shares");
   await expect(holdings.getByRole("row", { name: /Cash/ })).toContainText("$97,000.00");
-  await expect(page.getByText("This is a sample portfolio")).toHaveCount(0);
+  await expect(page.getByText("This sample portfolio")).toHaveCount(0);
   await expect(page.getByRole("complementary").getByRole("button", { name: /^KO/ })).toBeVisible();
   // The starter list never leaks into a saved one
   expect(db.watchlists).toEqual(["RY", "KO"]);
@@ -86,7 +86,7 @@ test("a trade the database refuses says why and changes nothing", async ({ page 
 test("a signed-in visitor can still use the portfolio kept in the browser", async ({ page }) => {
   await signIn(page);
   await page.getByRole("button", { name: "This browser" }).click();
-  await expect(page.getByText("This is a sample portfolio")).toBeVisible();
+  await expect(page.getByText("This sample portfolio")).toBeVisible();
   await expect(page.getByRole("button", { name: "Import my trades" })).toBeVisible();
   await page.getByRole("button", { name: "Your account" }).click();
   await expect(page.getByRole("row", { name: /Cash/ })).toContainText("$97,000.00");

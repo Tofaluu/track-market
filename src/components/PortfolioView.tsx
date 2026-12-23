@@ -4,7 +4,8 @@ import { explainPortfolio, formatPart } from "../explainMove";
 import { companyName, formatMoney } from "../format";
 import { dayOfTrade } from "../ledger";
 import { portfolioMoves, refreshPortfolio, type PortfolioMoves } from "../portfolio";
-import { addParts, judge, MOST_YEARS, totalOf, NO_PARTS, yearlyReturn } from "../portfolioMove";
+import { addParts, judge, MOST_YEARS, totalOf, NO_PARTS, yearlyReturn, heldIn } from "../portfolioMove";
+import { isGone } from "../stocks";
 import { formatYahooSymbol, tradingDay } from "../services/yahooFinance";
 import { store } from "../state";
 import { Breakdown, Headline, type BreakdownRow } from "./Breakdown";
@@ -132,7 +133,7 @@ export function focusSearch() {
 function Portfolio({ moves }: { moves: PortfolioMoves }) {
   const period = chosenPeriod.value ?? "all";
   const detail = chosenDetail.value;
-  const { dates, values, deposits, cashMoves, againstFund, yardstick, yardstickName, holdings } = moves;
+  const { dates, values, deposits, cashMoves, againstFund, growth, mirrored, yardstickName, holdings } = moves;
 
   const last = dates.length - 1;
   const range = chosenRange.value?.start === dates[0] ? chosenRange.value : null;
@@ -169,17 +170,19 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
 
   const isToday = dates[last] === tradingDay(Date.now() / 1000);
   const when = isRange ? `from ${dayLabel(dates[startIndex])} to ${dayLabel(endDate)}` : period === "day" ? (isToday ? "today" : `on ${dayLabel(dates[last])}`) : period === "month" ? "over the past month" : `since ${dayLabel(dates[0])}`;
-  const versus = yardstick.length > 0 ? total - (yardstick[endIndex] - putIn - (startIndex < 0 ? start : yardstick[startIndex])) : null;
+  /** The same money, left alone in the fund */
+  const held = growth.length > 0 ? heldIn(growth, before, deposits, startIndex, endIndex) : [];
+  const versus = held.length > 0 ? values[endIndex] - held[held.length - 1] : null;
 
   const otherCurrency = store.currency.value === "CAD" ? "US dollar" : "Canadian dollar";
-  const hasNarrowFund = holdings.some((holding) => !holding.isCompany && !holding.isBroadFund && !holding.isDollar);
+  const hasNarrowFund = holdings.some((holding) => !holding.isCompany && !holding.isBroadFund && !holding.isDollar && !isGone(holding.stock.symbol));
   const breakdown: BreakdownRow[] = [
     { name: "The market", part: parts.market, cause: "market" },
     { name: hasNarrowFund ? "Sectors and other funds" : "Sectors", part: parts.sector, cause: "sector" },
     { name: "The companies themselves", part: parts.own, cause: "company" },
     { name: otherCurrency, part: parts.currency },
     { name: "Trade timing and fees", part: parts.timing },
-    { name: "Too early to split", part: parts.unknown },
+    { name: "Couldn’t be split", part: parts.unknown },
   ];
   // Exchange rates and timing only show when they mattered
   const shownParts = breakdown.filter((row) => row.cause || Math.abs(row.part) >= 0.5);
@@ -206,12 +209,15 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
   const payments = [{ date: dates[0], amount: start }, ...deposits.map((amount, i) => ({ date: dates[i], amount }))].filter(({ amount }) => amount > 0);
   const made = isWhole ? yearlyReturn(payments, { date: endDate, amount: values[last] }) : null;
   const yearly = made !== null && Math.abs(made) >= 0.0005 ? made : null;
-  const yearlyInFund = yearly !== null && yardstick.length > 0 ? yearlyReturn(payments, { date: endDate, amount: yardstick[last] }) : null;
+  const yearlyInFund = yearly !== null && held.length > 0 ? yearlyReturn(payments, { date: endDate, amount: held[held.length - 1] }) : null;
   const facts = [
     isWhole && store.isFunded.value && payments.length > 1 && `You put in ${formatMoney(invested)} in all.`,
-    yearly !== null && `That’s ${formatPart(yearly)} a year on the money while it was in${yearlyInFund === null ? "" : `, against ${formatPart(yearlyInFund)} in ${yardstickName.replace(".TO", "")}`}.`,
+    yearly !== null && `That’s ${formatPart(yearly)} a year on the money you put in${yearlyInFund === null ? "" : `, against ${formatPart(yearlyInFund)} in ${yardstickName.replace(".TO", "")}`}.`,
     dividends >= 1 && `Includes ${formatMoney(dividends)} in dividends${spunOff ? " and spin-offs" : ""}.`,
   ].filter(Boolean);
+  // Had the fund been bought and sold in place of every stock, only the picks would differ. The rest is from not staying in.
+  const [fromPicks, fromSelling] = versus !== null && isWhole ? [values[last] - mirrored, mirrored - held[held.length - 1]] : [0, 0];
+  const didOf = (amount: number) => `${amount > 0 ? "made" : "cost"} you ${dollars(amount)}`;
   const gaps = [...againstFund].sort((a, b) => b.gap - a.gap);
   const chartFrom = period === "month" && !isRange ? Math.max(0, startIndex) : 0;
 
@@ -224,8 +230,7 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
     const share = (amount: number) => amount / invested;
     const gains = (series: number[]) => {
       let added = 0;
-      const base = startIndex < 0 ? start : series[startIndex];
-      return thinned([0, ...series.slice(startIndex + 1, endIndex + 1).map((value, i) => share(value - base - (added += deposits[startIndex + 1 + i])))]);
+      return thinned([0, ...series.map((value, i) => share(value - before - (added += deposits[startIndex + 1 + i])))]);
     };
     const hash = toHash({
       // A stretch is measured from the close it starts at, as the headline says it
@@ -237,7 +242,7 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
       yardstick: yardstickName.replace(".TO", ""),
       currency: store.currency.value,
       isSample: store.isSample.value,
-      ...(yardstick.length > 0 && endIndex - startIndex > 5 && { line: { yours: gains(values), fund: gains(yardstick) } }),
+      ...(held.length > 5 && { line: { yours: gains(values.slice(startIndex + 1, endIndex + 1)), fund: gains(held) } }),
     });
     try {
       await navigator.clipboard.writeText(`${location.origin}${location.pathname}${hash}`);
@@ -252,7 +257,7 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
       {store.isSample.value && (
         <div class="mb-6 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg border border-line bg-surface px-4 py-2.5">
           <p class="text-sm text-ink-muted">
-            <span class="font-medium text-ink">This is a sample portfolio</span>, bought at real prices on {dayLabel(dates[0])}.
+            <span class="font-medium text-ink">Was it your stock, or the whole market?</span> This sample portfolio was bought at real prices on {dayLabel(dates[0])}.
           </p>
           <div class="flex gap-2">
             <button type="button" onClick={() => store.startFresh()} class={`${btn.ghost} ${size.sm}`}>
@@ -300,7 +305,8 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
         </p>
         {versus !== null && Math.abs(versus) >= 1 && (
           <p class="mt-3 text-sm text-ink-muted">
-            {Math.abs(versus) < invested * 0.001 ? "Level with" : `${formatMoney(Math.abs(versus))} ${versus > 0 ? "better" : "worse"} than`} the same money in {yardstickName}, one fund that holds the whole world’s stocks.
+            {Math.abs(versus) < invested * 0.001 ? "Level with" : `${formatMoney(Math.abs(versus))} ${versus > 0 ? "better" : "worse"} than`} the same money left in {yardstickName.replace(".TO", "")}, one fund that holds the whole world’s stocks.
+            {Math.abs(fromSelling) >= invested * 0.01 && ` Your picks ${didOf(fromPicks)} against it. Selling and holding cash ${didOf(fromSelling)}.`}
             {isWhole && !contrast && gaps.length > 1 && gaps[0].gap >= 1 && gaps[gaps.length - 1].gap <= -1 && ` ${companyName(gaps[0].stock.name)} beat it by ${dollars(gaps[0].gap)}, and ${companyName(gaps[gaps.length - 1].stock.name)} fell ${dollars(gaps[gaps.length - 1].gap)} behind it.`}
           </p>
         )}
@@ -313,7 +319,7 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
             <PortfolioChart
               dates={dates.slice(chartFrom)}
               values={values.slice(chartFrom)}
-              yardstick={yardstick.slice(chartFrom)}
+              yardstick={growth.length === 0 ? [] : chartFrom > 0 ? [before, ...held] : heldIn(growth, start, deposits)}
               yardstickName={yardstickName}
               deposits={deposits.slice(chartFrom)}
               money={formatMoney}
@@ -363,9 +369,7 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
                 : isClear
                   ? "Hard to put down to luck."
                   : verdict.chance < 0.05
-                    ? parts.own < 0
-                      ? "Probably not just bad luck, but not proven."
-                      : "Probably more than luck, but not proven."
+                    ? "Unusual, but not proven."
                     : parts.own < 0
                       ? "Could just be bad luck."
                       : "Could just be good luck."}
@@ -442,12 +446,12 @@ function Holdings({ rows, cashPart, accountValue, otherCurrency }: { rows: Holdi
         </thead>
         <tbody class="divide-y divide-line">
           {rows.map(({ stock, parts, total, worth, invested }) => (
-            <tr key={stock.symbol} class="cursor-pointer transition-colors hover:bg-raised" onClick={() => store.open(stock.symbol)}>
+            <tr key={stock.symbol} class={isGone(stock.symbol) ? "" : "cursor-pointer transition-colors hover:bg-raised"} onClick={() => !isGone(stock.symbol) && store.open(stock.symbol)}>
               <th scope="row" class="max-w-40 py-2.5 text-left font-normal">
-                <button type="button" class="block w-full text-left">
-                  <span class="font-semibold text-ink">{stock.symbol}</span>
+                <button type="button" disabled={isGone(stock.symbol)} class="block w-full text-left">
+                  <span class="font-semibold text-ink">{isGone(stock.symbol) ? stock.name : stock.symbol}</span>
                   <span class="block truncate text-xs text-ink-muted">
-                    {quantities.has(stock.symbol) ? `${shareCount(quantities.get(stock.symbol)!)} ${quantities.get(stock.symbol) === 1 ? "share" : "shares"}` : "Sold"}
+                    {quantities.has(stock.symbol) ? `${shareCount(quantities.get(stock.symbol)!)} ${quantities.get(stock.symbol) === 1 ? "share" : "shares"}` : isGone(stock.symbol) ? "Not listed any more" : "Sold"}
                   </span>
                 </button>
               </th>

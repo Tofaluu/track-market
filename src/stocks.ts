@@ -20,6 +20,10 @@ const TORONTO_SYMBOLS = new Set([
   "CSU", "ATD", "BCE", "T", "MFC", "SLF", "POW", "WCN", "GFL", "NTR", "ABX", "AEM",
 ]);
 
+/** A company that was taken over or failed, and only has the prices its owner traded at */
+export const isGone = (symbol: string) => symbol.endsWith(GONE);
+export const GONE = ".OLD";
+
 export function getStockExpectedCurrency(symbol: string, sector?: string, explicitCurrency?: string): Currency {
   if (explicitCurrency === "CAD" || explicitCurrency === "USD") return explicitCurrency;
   const clean = symbol.trim().toUpperCase();
