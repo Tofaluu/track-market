@@ -1,5 +1,5 @@
 // A portfolio's explanation small enough to live in a link: percentages only, no amounts and no stock names.
-// trackmarket.dev/#/shared/<first day>/<last day>/<market>/<sector>/<own>/<currency>/<timing>/<too early to split>/<against the fund>/<chance>/<fund>/<CAD or USD>[/sample]
+// trackmarket.dev/#/shared/<first day>/<last day>/<market>/<sector>/<own>/<currency>/<timing>/<too early to split>/<against the fund>/<chance>/<fund>/<CAD or USD>[/line/<lowest>/<highest>/<points>][/sample]
 // The parts are in hundredths of a percent, and an x stands for something that wasn't worked out.
 import { formatPart, mainCause, type Said } from "./explainMove";
 import { NO_PARTS, totalOf, type MoneyParts } from "./portfolioMove";
@@ -15,26 +15,44 @@ export type SharedMove = {
   yardstick: string;
   currency: Currency;
   isSample: boolean;
+  /** What each had gained by evenly spaced days, on the same scale as the parts */
+  line?: { yours: number[]; fund: number[] };
 };
 
 const ORDER = ["market", "sector", "own", "currency", "timing", "unknown"] as const;
 const packed = (value: number | null) => (value === null ? "x" : String(Math.round(value * 10_000) || 0));
 const unpacked = (text: string) => (text === "x" ? null : Number(text) / 10_000);
 
+const POINTS = 48;
+/** Few enough points for a link */
+export const thinned = (series: number[]) => (series.length <= POINTS ? series : Array.from({ length: POINTS }, (_, i) => series[Math.round((i / (POINTS - 1)) * (series.length - 1))]));
+
+/** Each point as two letters, from 00 at the lowest to zz at the highest */
+const STEPS = 36 ** 2 - 1;
+function packedLine({ yours, fund }: { yours: number[]; fund: number[] }): string[] {
+  const all = [...yours, ...fund];
+  const [low, high] = [Math.floor(Math.min(...all) * 10_000), Math.ceil(Math.max(...all) * 10_000)];
+  return ["line", String(low), String(high), all.map((gain) => Math.round(((gain * 10_000 - low) / (high - low || 1)) * STEPS).toString(36).padStart(2, "0")).join("")];
+}
+function unpackedLine(low: number, high: number, points: string) {
+  const all = points.match(/../g)!.map((point) => (low + (parseInt(point, 36) / STEPS) * (high - low)) / 10_000);
+  return { yours: all.slice(0, all.length / 2), fund: all.slice(all.length / 2) };
+}
+
 export function toHash(move: SharedMove): string {
   const numbers = [...ORDER.map((part) => move.parts[part]), move.versus, move.chance].map(packed);
-  return ["#/shared", move.from, move.to, ...numbers, move.yardstick, move.currency, ...(move.isSample ? ["sample"] : [])].join("/");
+  return ["#/shared", move.from, move.to, ...numbers, move.yardstick, move.currency, ...(move.line ? packedLine(move.line) : []), ...(move.isSample ? ["sample"] : [])].join("/");
 }
 
 /** Null for anything but a complete link, since anyone can type one. */
 export function fromHash(hash: string): SharedMove | null {
-  const match = /^#\/shared\/(\d{4}-\d\d-\d\d)\/(\d{4}-\d\d-\d\d)((?:\/-?\d{1,7}){6})\/(x|-?\d{1,7})\/(x|\d{1,5})\/(VT|XEQT)\/(CAD|USD)(\/sample)?$/.exec(hash);
+  const match = /^#\/shared\/(\d{4}-\d\d-\d\d)\/(\d{4}-\d\d-\d\d)((?:\/-?\d{1,7}){6})\/(x|-?\d{1,7})\/(x|\d{1,5})\/(VT|XEQT)\/(CAD|USD)(?:\/line\/(-?\d{1,7})\/(-?\d{1,7})\/((?:[0-9a-z]{4}){2,48}))?(\/sample)?$/.exec(hash);
   if (!match || match[1] > match[2] || [match[1], match[2]].some((date) => Number.isNaN(Date.parse(date)))) return null;
   const parts = { ...NO_PARTS };
   match[3].slice(1).split("/").forEach((part, i) => (parts[ORDER[i]] = unpacked(part)!));
   const chance = unpacked(match[5]);
   if (chance !== null && chance > 1) return null;
-  return { from: match[1], to: match[2], parts, versus: unpacked(match[4]), chance, yardstick: match[6], currency: match[7] as Currency, isSample: match[8] !== undefined };
+  return { from: match[1], to: match[2], parts, versus: unpacked(match[4]), chance, yardstick: match[6], currency: match[7] as Currency, isSample: match[11] !== undefined, ...(match[10] && { line: unpackedLine(Number(match[8]), Number(match[9]), match[10]) }) };
 }
 
 export function explainShared({ parts, currency }: SharedMove, when: string): Said {

@@ -233,3 +233,9 @@ describe("judge", () => {
     expect(judge(days([1, -1]))!.yearsToTell).toBeNull();
   });
 });
+
+it("lets a sale pay for something bought the same past day", () => {
+  const trades = [trade("2025-10-01", "AAPL", "BUY", 10, 100), trade("2026-03-02", "AAPL", "SELL", 10, 110)];
+  expect(tradeProblem(trades, trade("2026-03-02", "MSFT", "BUY", 5, 200), 1000)).toBeNull();
+  expect(tradeProblem(trades, trade("2026-02-27", "MSFT", "BUY", 5, 200), 1000)).toContain("your cash");
+});

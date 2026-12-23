@@ -9,7 +9,7 @@ import { adjustForSplits, dayOfTrade, inOrder, depositsFor, lowestCash, roundPri
 import { isMarketOpen } from "./marketHours";
 import { buildSampleTrades, sampleSymbols } from "./samplePortfolio";
 import { supabase } from "./services/supabase";
-import { fetchDailyCloses, fetchQuotes, formatYahooSymbol, searchListings, type Listing, type Quote, type StockSplit, type Timeframe } from "./services/yahooFinance";
+import { appSymbol, fetchDailyCloses, fetchQuotes, formatYahooSymbol, searchListings, type Listing, type Quote, type StockSplit, type Timeframe } from "./services/yahooFinance";
 import { lookup } from "./portfolioMove";
 import { fromHash, type SharedMove } from "./shared";
 import { getStockExpectedCurrency, type Currency, type Stock } from "./stocks";
@@ -50,14 +50,16 @@ const CASH_IN_CAD: Cash = { amount: STARTING_CASH, currency: "CAD" };
 
 export type DateRange = { from: string; to: string };
 
-/** The stock in the address bar, and the stretch of its chart if there is one: trackmarket.dev/#/NVDA/2026-10-14/2026-11-19 */
+/** The stock in the address bar, by its Yahoo symbol, and the stretch of its chart if there is one: trackmarket.dev/#/NVDA/2026-10-14/2026-11-19 */
 function readAddress(): { symbol: string; range: DateRange | null } | null {
   if (typeof location === "undefined") return null;
   const match = /^#\/([A-Z0-9.^-]{1,12})(?:\/(\d{4}-\d\d-\d\d)\/(\d{4}-\d\d-\d\d))?$/i.exec(location.hash);
-  return match && { symbol: match[1].toUpperCase(), range: match[2] < match[3] ? { from: match[2], to: match[3] } : null };
+  if (!match) return null;
+  const named = match[1].toUpperCase();
+  return { symbol: appSymbol(named, /\.(TO|V|NE|CN)$/.test(named)), range: match[2] < match[3] ? { from: match[2], to: match[3] } : null };
 }
 
-export const linkTo = (symbol: string, range: DateRange) => `${location.origin}${location.pathname}#/${symbol}/${range.from}/${range.to}`;
+export const linkTo = (symbol: string, range: DateRange) => `${location.origin}${location.pathname}#/${formatYahooSymbol(symbol)}/${range.from}/${range.to}`;
 
 /** A stock from its symbol. One outside the built-in directory is looked up, as its sector decides how its moves split. */
 async function findStock(symbol: string): Promise<Stock> {
@@ -144,7 +146,10 @@ class StockStore {
   cash = computed(() => (this.currency.value === "CAD" ? this.accountCash.value : null) ?? this.balance.value.cash);
   positions = computed(() => this.balance.value.positions);
 
-  selectedStock = computed(() => this.stocks.value.find((stock) => stock.symbol === this.selectedSymbol.value) ?? null);
+  /** A stock opened from a link, which only joins the watchlist when asked to */
+  private visiting = signal<Stock | null>(null);
+  selectedStock = computed(() => [...this.stocks.value, this.visiting.value].find((stock) => stock?.symbol === this.selectedSymbol.value) ?? null);
+  isListed = (symbol: string) => this.stocks.value.some((stock) => stock.symbol === symbol);
   canAdd = computed(() => this.stocks.value.length < MAX_STOCKS);
   filteredStocks = computed(() => {
     const query = this.searchQuery.value.trim().toLowerCase();
@@ -191,7 +196,7 @@ class StockStore {
     const wasShared = this.shared.value !== null;
     this.shared.value = null;
     this.selectedSymbol.value = symbol;
-    if (wasShared || symbol !== (readAddress()?.symbol ?? null)) history.pushState(null, "", symbol ? `#/${symbol}` : location.pathname + location.search);
+    if (wasShared || symbol !== (readAddress()?.symbol ?? null)) history.pushState(null, "", symbol ? `#/${formatYahooSymbol(symbol)}` : location.pathname + location.search);
   }
 
   private async openFromAddress() {
@@ -201,12 +206,18 @@ class StockStore {
       this.selectedSymbol.value = null;
       return;
     }
-    const { symbol, range } = address;
-    if (!this.stocks.value.some((stock) => stock.symbol === symbol)) {
-      // A shared link can name any stock, or none at all
-      const stock = await findStock(symbol);
+    let { symbol } = address;
+    const { range } = address;
+    if (!this.isListed(symbol) && this.visiting.value?.symbol !== symbol) {
+      // A link can name any stock, or none at all. One typed by hand can leave out the ".TO".
+      let stock = await findStock(symbol);
+      if (!stock.sector && symbol.endsWith(".US")) stock = await findStock(symbol.slice(0, -3));
       if (!stock.sector) return this.showToast(`${symbol} isn’t a US or Canadian stock TrackMarket can find.`);
-      this.addStock(stock);
+      symbol = stock.symbol;
+      if (!this.isListed(symbol)) {
+        this.visiting.value = stock;
+        void this.syncNew([stock]);
+      }
     }
     this.linkedRange.value = range;
     this.selectedSymbol.value = symbol;
@@ -228,7 +239,7 @@ class StockStore {
 
   private applyQuotes(quotes: Record<string, Quote>) {
     let changed = false;
-    const next = this.stocks.value.map((stock) => {
+    const update = (stock: Stock) => {
       const quote = quotes[stock.symbol];
       if (!quote) return stock;
       const name = stock.name === stock.symbol && quote.name ? quote.name : stock.name;
@@ -237,14 +248,16 @@ class StockStore {
       changed = true;
       const { price, change, percentChange } = quote;
       return { ...stock, name, price, change, percentChange, currency: quote.currency ?? stock.currency, synced: true };
-    });
+    };
+    const next = this.stocks.value.map(update);
     if (changed) this.stocks.value = next;
+    if (this.visiting.value) this.visiting.value = update(this.visiting.value);
   }
 
   async syncQuotes(): Promise<void> {
     if (this.isSyncing.value || this.stocks.value.length === 0) return;
     this.isSyncing.value = true;
-    const [quotes, rates] = await Promise.all([fetchQuotes(this.stocks.value), fetchDailyCloses("USDCAD=X", "10y")]);
+    const [quotes, rates] = await Promise.all([fetchQuotes(this.visiting.value ? [...this.stocks.value, this.visiting.value] : this.stocks.value), fetchDailyCloses("USDCAD=X", "10y")]);
     this.applyQuotes(quotes);
     if (rates.length > 0) {
       const latest = rates[rates.length - 1];
@@ -269,6 +282,15 @@ class StockStore {
     this.stocks.value = [...this.stocks.value, stock];
     if (this.user.value) void supabase.from("watchlists").insert({ user_id: this.user.value.id, symbol: stock.symbol }).then();
     void this.syncNew([stock]);
+  }
+
+  /** Keeps the stock a link opened. */
+  addVisiting() {
+    const stock = this.visiting.value;
+    if (!stock || this.isListed(stock.symbol)) return;
+    if (!this.canAdd.value) return this.showToast(`Your watchlist is full (${MAX_STOCKS} stocks).`);
+    this.addStock(stock);
+    this.showToast(`Added ${stock.symbol}.`);
   }
 
   addListing(listing: Listing) {

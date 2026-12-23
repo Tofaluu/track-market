@@ -259,3 +259,12 @@ it("reads which way shares moved from the words, the code or the sign", () => {
   const sides = (rows: string) => readTrades(`Date,Action,Symbol,Quantity\n${rows}`).rows.map((row) => [row.trade_type, row.isTransfer]);
   expect(sides("2025-01-06,TRANSFER_IN,KO,5\n2025-01-07,Transfer Out,KO,5\n2025-01-08,TF6,KO,-5\n2025-01-09,ACATI,KO,5")).toEqual([["BUY", true], ["SELL", true], ["SELL", true], ["BUY", true]]);
 });
+
+it("doesn't take a company's name for a transfer", () => {
+  const { rows } = readTrades("Run Date,Action,Symbol,Quantity,Price ($)\n01/16/2025,YOU BOUGHT ENERGY TRANSFER L P COM UNIT (ET) (Cash),ET,100,19\n06/17/2025,YOU SOLD ENERGY TRANSFER L P COM UNIT (ET) (Cash),ET,-100,18\n06/18/2025,TRANSFERRED FROM TO BROKERAGE OPTION (KO) (Cash),KO,5,");
+  expect(rows.map((row) => [row.symbol, row.trade_type, row.isTransfer])).toEqual([["ET", "BUY", undefined], ["ET", "SELL", undefined], ["KO", "BUY", true]]);
+});
+
+it("reads the action from a description when there's no column for it", () => {
+  expect(readTrades("Transaction Date,Activity Description,Symbol,Quantity,Price\n2025-01-16,Buy,KO,3,60").rows[0]).toMatchObject({ trade_type: "BUY", quantity: 3 });
+});

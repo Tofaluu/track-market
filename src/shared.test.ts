@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { explainShared, fromHash, toHash, type SharedMove } from "./shared";
+import { explainShared, fromHash, thinned, toHash, type SharedMove } from "./shared";
 
 const move: SharedMove = {
   from: "2026-06-24",
@@ -16,6 +16,16 @@ it("reads back what it wrote", () => {
   expect(fromHash(toHash(move))).toEqual(move);
   const bare = { ...move, versus: null, chance: null, isSample: true };
   expect(fromHash(toHash(bare))).toEqual(bare);
+});
+
+it("carries a small chart, and still reads links without one", () => {
+  const line = { yours: [0, 0.031, -0.054], fund: [0, 0.012, -0.0329] };
+  const read = fromHash(toHash({ ...move, line, isSample: true }))!;
+  expect(read.isSample).toBe(true);
+  read.line!.yours.forEach((gain, i) => expect(gain).toBeCloseTo(line.yours[i], 3));
+  read.line!.fund.forEach((gain, i) => expect(gain).toBeCloseTo(line.fund[i], 3));
+  expect(thinned(Array.from({ length: 500 }, (_, i) => i))).toMatchObject({ length: 48, 0: 0, 47: 499 });
+  expect(fromHash(toHash({ ...move, line }).slice(0, -1))).toBeNull();
 });
 
 it("says what moved the portfolio without amounts", () => {

@@ -11,7 +11,7 @@ import { AskWhy } from "./AskWhy";
 import { Headlines } from "./Headlines";
 import { useMoveSplit } from "./useMoveSplit";
 import { usePriceTick } from "./usePriceTick";
-import { WhyItMoved } from "./WhyItMoved";
+import { MoveHeadline, MoveParts } from "./WhyItMoved";
 
 const TIMEFRAMES: { value: Timeframe; long: string; when: string }[] = [
   { value: "1D", long: "today", when: "today" },
@@ -376,6 +376,10 @@ export function ChartView({ stock }: ChartViewProps) {
     pct: baselinePrice > 0 ? ((price - baselinePrice) / baselinePrice) * 100 : 0,
   });
 
+  const move = split.status === "ready" && explainedDays.length > 0 ? { days: explainedDays, company: companyName(stock.name), benchmarks: split.benchmarks, when } : null;
+  // On a normal day the headlines about a company are only noise
+  const isNewsworthy = split.status === "too-new" || explainedDays.some((day) => Math.abs(day.own) >= 2 * day.usual);
+
   const summary =
     points.length > 1
       ? `${stock.symbol} over ${timeframeLong}: from ${formatPrice(baselinePrice)} to ${formatPrice(
@@ -455,27 +459,21 @@ export function ChartView({ stock }: ChartViewProps) {
           </div>
       </header>
 
-      {split.status === "ready" && explainedDays.length > 0 && (
-        <WhyItMoved
-          days={explainedDays}
-          company={companyName(stock.name)}
-          benchmarks={split.benchmarks}
-          when={when}
-          dividends={split.dividends.reduce((sum, paid) => (paid.date > explainedDays[0].from && paid.date <= lastDay ? sum + paid.amount : sum), 0) / firstPrice}
+      <section aria-label="Why it moved" class="flex shrink-0 flex-col">
+      {move && (
+        <MoveHeadline
+          move={move}
+          dividends={split.status === "ready" ? split.dividends.reduce((sum, paid) => (paid.date > explainedDays[0].from && paid.date <= lastDay ? sum + paid.amount : sum), 0) / firstPrice : 0}
           newsLink={selection ? newsLink(companyName(stock.name), explainedDays[0].date, lastDay) : undefined}
           onCopyLink={timeframe === "5D" ? undefined : () => void copyLink()}
-        >
-          {explainedDays.length <= ASKABLE_DAYS && (
-            <AskWhy request={{ symbol: stock.symbol, name: companyName(stock.name), split: addUp(explainedDays), from: explainedDays[0].from, to: lastDay, benchmarks: split.benchmarks }} />
-          )}
-        </WhyItMoved>
+        />
       )}
       {split.status === "failed" && canExplain && <p class="shrink-0 pb-4 text-sm text-ink-muted">Some prices are missing, so this move can’t be split right now. Try again in a minute.</p>}
       {split.status === "fund" && isBroadFund(stock) && <p class="shrink-0 pb-4 text-sm text-ink-muted">This fund holds most of a stock market, so its moves are the market’s own.</p>}
       {split.status === "too-new" && canExplain && (
         <p class="shrink-0 pb-4 text-sm text-ink-muted">{companyName(stock.name)} hasn’t traded for a year yet, so its moves can’t be split.</p>
       )}
-      {!selection && timeframe === "1D" && (
+      {!selection && timeframe === "1D" && isNewsworthy && (
         <div class="shrink-0 pb-4 empty:hidden">
           <Headlines yahooSymbol={formatYahooSymbol(stock.symbol, stock.sector, stock.currency)} company={companyName(stock.name)} />
         </div>
@@ -502,7 +500,7 @@ export function ChartView({ stock }: ChartViewProps) {
         onKeyDown={onKeyDown}
         onBlur={() => setHoveredIndex(null)}
         style={{ touchAction: "pan-y" }}
-        class="relative flex min-h-[260px] flex-1 cursor-crosshair select-none items-center justify-center overflow-hidden rounded-lg border border-line"
+        class="relative flex h-60 shrink-0 sm:h-[clamp(240px,36vh,420px)] cursor-crosshair select-none items-center justify-center overflow-hidden rounded-lg border border-line"
       >
         {summary && (
           <p id={`chart-summary-${stock.symbol}`} class="sr-only">
@@ -672,7 +670,16 @@ export function ChartView({ stock }: ChartViewProps) {
         </p>
       )}
 
-      <dl class="mt-4 grid shrink-0 grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4">
+      {move && (
+        <MoveParts move={move}>
+          {explainedDays.length <= ASKABLE_DAYS && (
+            <AskWhy request={{ symbol: stock.symbol, name: companyName(stock.name), split: addUp(explainedDays), from: explainedDays[0].from, to: lastDay, benchmarks: move.benchmarks }} />
+          )}
+        </MoveParts>
+      )}
+      </section>
+
+      <dl class="mt-5 grid shrink-0 grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4">
         {stats.map(([name, value]) => (
           <div key={name}>
             <dt class={label}>{name}</dt>

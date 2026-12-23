@@ -85,9 +85,11 @@ export function depositsFor(trades: Trade[], paid: Payment[]): Payment[] {
 export function lowestCash(trades: Trade[], startingCash = STARTING_CASH, paid: Payment[] = []): number {
   let cash = startingCash;
   let next = 0;
-  return inOrder(trades).reduce((lowest, trade) => {
+  return inOrder(trades).reduce((lowest, trade, i, all) => {
     for (; next < paid.length && paid[next].date <= dayOfTrade(trade); next++) cash += paid[next].amount;
-    return Math.min(lowest, (cash -= signedShares(trade) * trade.price));
+    cash -= signedShares(trade) * trade.price;
+    // Trades on a past day share one moment, so what was sold can pay for what was bought
+    return all[i + 1]?.created_at === trade.created_at ? lowest : Math.min(lowest, cash);
   }, startingCash);
 }
 

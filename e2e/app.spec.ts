@@ -2,7 +2,7 @@ import type { Locator, Page } from "@playwright/test";
 import { expect, openApp, test } from "./market";
 
 const dollars = (text: string) => Number(text.replace("−", "-").replace(/[^\d.-]/g, ""));
-const partsIn = async (section: Locator) => (await section.locator("dl dd:last-child").allInnerTexts()).map(dollars);
+const partsIn = async (section: Locator) => (await section.locator("dl dd:last-child:not([data-total])").allInnerTexts()).map(dollars);
 
 /** Drags across the price chart, from one fraction of its width to another. */
 async function drag(page: Page, from: number, to: number) {
@@ -339,4 +339,14 @@ test("buying shows what it does to the bets already made", async ({ page }) => {
   await page.getByRole("button", { name: "Trades", exact: true }).click();
   await expect(page.getByText("“Oil is coming back.”")).toBeVisible();
   await expect(page.getByText(/“Everyone building AI.*(Right|Not) so far: NVIDIA itself (added|cost)/)).toBeVisible();
+});
+
+test("opening a link leaves the watchlist alone until asked", async ({ page }) => {
+  await openApp(page, "/#/BA");
+  const list = page.getByRole("complementary");
+  await expect(page.getByRole("heading", { name: "Boeing" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Why it moved" })).toContainText("Boeing itself");
+  await expect(list.getByRole("button", { name: /^BA/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "Add to watchlist" }).click();
+  await expect(list.getByRole("button", { name: /^BA/ })).toBeVisible();
 });

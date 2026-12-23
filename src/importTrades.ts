@@ -89,8 +89,8 @@ function dateIn(cell: string, dayFirst: boolean): string | null {
 const SHORT = /\b(sell short|sold short|short sell|short sale|buy to cover|bought to cover|cover short|sell to open|buy to close)\b/i;
 
 const CANCEL = /\b(cancel(led|ed)?|cxl|reversal|reversed)\b/i;
-/** Words, or the codes Robinhood (ACATI, ACATO) and Questrade (TF6) use */
-const TRANSFER = /\b(transfer(s|red)?|acat[a-z]*|tf[io6]n?)\b/i;
+/** Words, or the codes Robinhood (ACATI, ACATO) and Questrade (TF6) use. It has to come first: "YOU SOLD ENERGY TRANSFER LP" is a sale. */
+const TRANSFER = /^((incoming|outgoing|internal|account|asset|share|stock|security|securities|full|partial|customer|acat) )*(transfer(s|red)?|acat[a-z]*|tf[io6]n?)\b/i;
 /** Without a word for the direction, the shares' sign says it */
 function transferSide(action: string, quantity: number): Trade["trade_type"] {
   if (/\b(in|incoming|received|acati|tfin?)\b/i.test(action)) return "BUY";
@@ -125,7 +125,8 @@ export function readTrades(text: string, readsDayFirst = false): { rows: ImportR
   const isStatement = header[1] === "Header";
   const body = cells.slice(headerAt + 1).filter((row) => !isStatement || (row[0] === header[0] && row[1] === "Data"));
   // Some brokers split "Trade" and "BUY" over two type columns
-  const actionColumns = header.flatMap((cell, i) => (COLUMNS.action.some((name) => squash(name) === squash(cell)) ? [i] : []));
+  const named = (names: string[]) => header.flatMap((cell, i) => (names.some((name) => squash(name) === squash(cell)) ? [i] : []));
+  const actionColumns = named(COLUMNS.action).length > 0 ? named(COLUMNS.action) : named(["activity description", "transaction description", "description"]);
   // Others give no action, but show shares sold as negative
   const isSigned = actionColumns.length === 0 && body.some((row) => numberIn(row[at.quantity]) < 0);
   if (actionColumns.length === 0 && !isSigned && !isStatement) throw new Error("That file has no Action column saying which trades are buys and sells.");
@@ -153,9 +154,9 @@ export function readTrades(text: string, readsDayFirst = false): { rows: ImportR
     const number = (column: Column) => numberIn(cell(column), separator === ";");
     if (/cancel|reject|expired|pending|fail/i.test(cell("status")) || (cell("kind") && !/^(stocks?|stk|equity|etf)$/i.test(cell("kind")))) return [];
     const quantity = Math.abs(number("quantity"));
-    const actions = actionColumns.map((at) => row[at] ?? "").join(" ").replace(/_/g, " ");
-    const isTransfer = TRANSFER.test(actions);
-    const trade_type = isTransfer ? transferSide(actions, number("quantity")) : actionColumns.length === 0 ? (number("quantity") < 0 ? "SELL" : "BUY") : (actionColumns.map((i) => sideOf(row[i] ?? "")).find((side) => side !== null) ?? null);
+    const actions = actionColumns.map((at) => (row[at] ?? "").replace(/_/g, " "));
+    const isTransfer = actions.some((action) => TRANSFER.test(action)) && !actions.some((action) => /^(you )?(buy|bought|sell|sold)\b/i.test(action));
+    const trade_type = isTransfer ? transferSide(actions.join(" "), number("quantity")) : actionColumns.length === 0 ? (number("quantity") < 0 ? "SELL" : "BUY") : (actionColumns.map((i) => sideOf(row[i] ?? "")).find((side) => side !== null) ?? null);
     const date = dateIn(cell("date"), dayFirst);
     const symbol = cell("symbol").toUpperCase().replace(/^(TSX|TSE|NYSE|NASDAQ):/, "").replace(/^\./, "").replace(/[ /]/, ".").replace(/^DLR[.-]U(\.TO)?$/, "DLR.U");
     if (!trade_type || !date || !(quantity > 0) || !/^[A-Z0-9.^-]{1,12}$/.test(symbol)) return [];

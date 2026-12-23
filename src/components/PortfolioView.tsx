@@ -13,7 +13,7 @@ import { Exposure, hasExposure } from "./Exposure";
 import { RandomPickers } from "./RandomPickers";
 import { Headlines } from "./Headlines";
 import { HowItWorks } from "./HowItWorks";
-import { toHash } from "../shared";
+import { thinned, toHash } from "../shared";
 import { dayLabel, PortfolioChart } from "./PortfolioChart";
 import { shareCount, TradeHistory } from "./TradeHistory";
 import { btn, label, segment, segmented, size } from "./ui";
@@ -130,7 +130,7 @@ export function focusSearch() {
 }
 
 function Portfolio({ moves }: { moves: PortfolioMoves }) {
-  const period = chosenPeriod.value ?? (store.isSample.value ? "all" : "day");
+  const period = chosenPeriod.value ?? "all";
   const [detail, setDetail] = useState<(typeof DETAILS)[number]["id"]>("holdings");
   const { dates, values, deposits, yardstick, yardstickName, holdings } = moves;
 
@@ -211,6 +211,11 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
   };
   const copyLink = async () => {
     const share = (amount: number) => amount / invested;
+    const gains = (series: number[]) => {
+      let added = 0;
+      const base = startIndex < 0 ? start : series[startIndex];
+      return thinned([0, ...series.slice(startIndex + 1, endIndex + 1).map((value, i) => share(value - base - (added += deposits[startIndex + 1 + i])))]);
+    };
     const hash = toHash({
       from: dates[startIndex + 1],
       to: endDate,
@@ -220,6 +225,7 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
       yardstick: yardstickName.replace(".TO", ""),
       currency: store.currency.value,
       isSample: store.isSample.value,
+      ...(yardstick.length > 0 && endIndex - startIndex > 5 && { line: { yours: gains(values), fund: gains(yardstick) } }),
     });
     try {
       await navigator.clipboard.writeText(`${location.origin}${location.pathname}${hash}`);
@@ -287,7 +293,7 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
           </p>
         )}
         <div class="mt-5">
-          <Breakdown rows={shownParts} format={signed} />
+          <Breakdown rows={shownParts} total={total} format={signed} />
         </div>
         {dates.length > 2 && (
           <div class="mt-6">
@@ -356,7 +362,7 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
               ? `Chance alone would move them that far ${verdict.chance < 0.01 ? "less than 1%" : `about ${Math.round(verdict.chance * 100)}%`} of the time.`
               : `Yet on an average day they did slightly ${verdict.isAhead ? "better" : "worse"} than their sectors. A few big swings made the difference.`}
             {agrees && !isClear && verdict.chance < 0.05 && " Anyone who keeps checking sees a number that small sooner or later."}
-            {agrees && !isClear && ownsCompanies && ` At this pace it would take ${verdict.yearsToTell === null ? `more than ${MOST_YEARS} years` : `about another ${yearsLabel(verdict.yearsToTell)}`} to tell.`}
+            {agrees && !isClear && ownsCompanies && verdict.chance < 0.2 && ` At this pace it would take ${verdict.yearsToTell === null ? `more than ${MOST_YEARS} years` : `about another ${yearsLabel(verdict.yearsToTell)}`} to tell.`}
           </p>
         )}
       </RandomPickers>

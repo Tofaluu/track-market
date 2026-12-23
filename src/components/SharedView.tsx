@@ -1,5 +1,6 @@
 // Someone else's portfolio, explained from the percentages in a link.
 import { explainShared, type SharedMove } from "../shared";
+import { totalOf } from "../portfolioMove";
 import { formatPart } from "../explainMove";
 import { store } from "../state";
 import { Breakdown, Headline, type BreakdownRow } from "./Breakdown";
@@ -28,8 +29,9 @@ export function SharedView({ move }: { move: SharedMove }) {
           </p>
         )}
         <div class="mt-8">
-          <Breakdown rows={rows.filter((row) => row.cause || Math.abs(row.part) >= 0.0005)} format={formatPart} />
+          <Breakdown rows={rows.filter((row) => row.cause || Math.abs(row.part) >= 0.0005)} total={totalOf(parts)} format={formatPart} />
         </div>
+        {move.line && <Line line={move.line} from={from} to={to} yardstick={yardstick} />}
         {chance !== null && (
           <p class="mt-6 text-sm leading-relaxed text-ink-muted">
             Chance alone would move the companies’ own part that far {chance < 0.01 ? "less than 1%" : `about ${Math.round(chance * 100)}%`} of the time.
@@ -44,5 +46,36 @@ export function SharedView({ move }: { move: SharedMove }) {
         </div>
       </div>
     </div>
+  );
+}
+
+function Line({ line: { yours, fund }, from, to, yardstick }: { line: NonNullable<SharedMove["line"]>; from: string; to: string; yardstick: string }) {
+  const all = [0, ...yours, ...fund];
+  const [low, high] = [Math.min(...all), Math.max(...all)];
+  const [width, height] = [640, 180];
+  const y = (gain: number) => 8 + ((high - gain) / (high - low || 1)) * (height - 16);
+  const path = (series: number[]) => series.map((gain, i) => `${i ? "L" : "M"}${((i / (series.length - 1)) * width).toFixed(1)},${y(gain).toFixed(1)}`).join("");
+  const key = (name: string, series: number[], stroke: string, dash?: string) => (
+    <span class="flex items-center gap-2">
+      <svg class="h-2 w-4" aria-hidden="true"><line x1="0" y1="4" x2="16" y2="4" class={stroke} stroke-width="2" stroke-dasharray={dash} /></svg>
+      {name} <strong class="font-medium tabular-nums text-ink">{formatPart(series[series.length - 1])}</strong>
+    </span>
+  );
+  return (
+    <figure class="mt-8">
+      <figcaption class="flex flex-wrap gap-x-5 gap-y-1 text-xs text-ink-muted">
+        {key("This portfolio", yours, "stroke-ink")}
+        {key(`Same money in ${yardstick}`, fund, "stroke-ink-muted", "3 3")}
+      </figcaption>
+      <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" class="mt-3 block h-44 w-full" aria-hidden="true">
+        <line x1="0" x2={width} y1={y(0)} y2={y(0)} class="stroke-line-strong" vector-effect="non-scaling-stroke" />
+        <path d={path(fund)} fill="none" class="stroke-ink-muted" stroke-width="1.25" stroke-dasharray="3 4" vector-effect="non-scaling-stroke" />
+        <path d={path(yours)} fill="none" class="stroke-ink" stroke-width="1.75" stroke-linejoin="round" vector-effect="non-scaling-stroke" />
+      </svg>
+      <div class="mt-1 flex justify-between text-2xs text-ink-subtle">
+        <span>{dayLabel(from, true)}</span>
+        <span>{dayLabel(to, true)}</span>
+      </div>
+    </figure>
   );
 }

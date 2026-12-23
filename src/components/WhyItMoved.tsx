@@ -9,32 +9,37 @@ import { HowItWorks } from "./HowItWorks";
 /** In trading days, a little over half a year */
 const LONG = 130;
 
-type WhyItMovedProps = {
+type Move = {
   days: DaySplit[];
   company: string;
   benchmarks: Benchmarks;
   /** Finishes "Down 3.2%", as in "today" or "over the past month" */
   when: string;
-  /** Paid over these days, as a fraction of the price they started from */
-  dividends?: number;
-  newsLink?: string;
-  onCopyLink?: () => void;
-  children?: ComponentChildren;
 };
 
-export function WhyItMoved({ days, company, benchmarks, when, dividends = 0, newsLink, onCopyLink, children }: WhyItMovedProps) {
+function read({ days, company, benchmarks, when }: Move) {
   const split = addUp(days);
   // Added up over years, one part can come to −293%. Multiplied, each one stays a change that could happen.
   const factors = days.length > LONG ? factorsOf(days) : null;
   const sizes = factors ? { market: Math.log(factors.market), sector: Math.log(factors.sector), own: Math.log(factors.own) } : split;
-  const { detail, ...said } = explainMove(split, company, benchmarks, when, sizes);
-  const row = (part: "market" | "sector" | "own") => (factors ? { part: factors[part] - 1, size: sizes[part] } : { part: split[part] });
-  const times = (factor: number) => factor.toFixed(2);
-  const { sector } = benchmarks;
-  const isBeforeFund = sector?.since !== undefined && days[0].date < sector.since;
+  return { split, factors, sizes, ...explainMove(split, company, benchmarks, when, sizes) };
+}
 
+type HeadlineProps = {
+  move: Move;
+  /** Paid over these days, as a fraction of the price they started from */
+  dividends?: number;
+  newsLink?: string;
+  onCopyLink?: () => void;
+};
+
+/** What moved it, in a sentence. The chart goes between this and the parts. */
+export function MoveHeadline({ move, dividends = 0, newsLink, onCopyLink }: HeadlineProps) {
+  const { factors, detail, headline, cause } = read(move);
+  const { sector } = move.benchmarks;
+  const said = { headline, cause };
   return (
-    <section aria-label="Why it moved" class="shrink-0 pb-4">
+    <div class="shrink-0 pb-4">
       <p class="mb-2 max-w-[44ch] text-xl leading-snug font-semibold tracking-[-0.01em] text-balance text-ink sm:text-2xl" aria-live="polite">
         <Headline said={said} />
       </p>
@@ -53,8 +58,23 @@ export function WhyItMoved({ days, company, benchmarks, when, dividends = 0, new
           </button>
         )}
       </p>
-      <div class="mt-3">
+    </div>
+  );
+}
+
+export function MoveParts({ move, children }: { move: Move; children?: ComponentChildren }) {
+  const { split, factors, sizes } = read(move);
+  const { days, company, benchmarks } = move;
+  const { sector } = benchmarks;
+  const row = (part: "market" | "sector" | "own") => (factors ? { part: factors[part] - 1, size: sizes[part] } : { part: split[part] });
+  const times = (factor: number) => factor.toFixed(2);
+  const isBeforeFund = sector?.since !== undefined && days[0].date < sector.since;
+
+  return (
+    <div class="mt-5 shrink-0">
+      <div>
         <Breakdown
+          total={split.total}
           format={formatPart}
           rows={[
             { name: benchmarks.market.name, ...row("market"), cause: "market" },
@@ -70,6 +90,6 @@ export function WhyItMoved({ days, company, benchmarks, when, dividends = 0, new
       </p>
       {children}
       <HowItWorks />
-    </section>
+    </div>
   );
 }

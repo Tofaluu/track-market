@@ -44,7 +44,7 @@ export function App() {
     <main class="flex h-[100dvh] w-screen flex-col bg-canvas text-ink antialiased">
       <Toolbar />
       <div class="flex min-h-0 flex-1">
-        <StockList />
+        {!shared && <StockList />}
         <section class={`min-w-0 flex-1 ${store.isListOpen.value && !stock ? "hidden md:block" : ""}`}>
           <ErrorBoundary key={shared ? "shared" : (stock?.symbol ?? "")}>{shared ? <SharedView move={shared} /> : stock ? <StockView stock={stock} /> : <PortfolioView />}</ErrorBoundary>
         </section>
