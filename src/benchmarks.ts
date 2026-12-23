@@ -2,10 +2,9 @@
 import type { Stock } from "./stocks";
 import { formatYahooSymbol } from "./services/yahooFinance";
 
-/** `name` is how it reads in a sentence. */
-/** `before` stands in on the days before the fund existed, and `since` is its first day, when that matters. */
+/** `name` is how it reads in a sentence. `before` stands in on the days before the fund existed, and `since` is its first day, when that matters. */
 export type Benchmark = { symbol: string; name: string; before?: string; since?: string };
-export type Benchmarks = { market: Benchmark; sector?: Benchmark };
+export type Benchmarks = { market: Benchmark; sector?: Benchmark; isForFund?: boolean };
 
 const US_MARKET: Benchmark = { symbol: "SPY", name: "The US market" };
 const CANADIAN_MARKET: Benchmark = { symbol: "XIC.TO", name: "The Canadian market" };
@@ -107,12 +106,21 @@ export const isDollarFund = (symbol: string) => symbol === "DLR.TO";
 const US_IN_CANADA = new Set("VFV ZSP XUS VUN XUU HXS".split(" "));
 export const holdsDollars = (stock: Pick<Stock, "symbol" | "name" | "sector">) => isFund(stock) && US_IN_CANADA.has(stock.symbol.replace(/\.TO$/, ""));
 
+/** Receipts for US shares trade in Toronto, with the exchange rate hedged away, so they move as the US share does. */
+const isReceipt = (name: string) => name.endsWith("(CDR)");
+const tradesInCanada = (stock: Pick<Stock, "symbol" | "name" | "sector" | "currency">) =>
+  /\.(TO|V|NE|CN)$/.test(formatYahooSymbol(stock.symbol, stock.sector, stock.currency)) && !isReceipt(stock.name);
+
 /** Nothing for funds: they hold many companies, so there is no single company's part to find. */
 export function benchmarksFor(stock: Pick<Stock, "symbol" | "name" | "sector" | "currency">): Benchmarks | null {
   if (isFund(stock)) return null;
-  const isCanadian = /\.(TO|V|NE|CN)$/.test(formatYahooSymbol(stock.symbol, stock.sector, stock.currency));
+  const isCanadian = tradesInCanada(stock);
   // Yahoo's wording is "Industry · Sector"
   const [industry, sector] = stock.sector.split(" · ");
   const fund = sector ? (industryFund(industry, isCanadian) ?? (isCanadian ? CANADIAN_SECTORS : US_SECTORS)[sector]) : BY_HAND.get(stock.symbol);
   return { market: isCanadian ? CANADIAN_MARKET : US_MARKET, sector: fund };
 }
+
+/** A fund that isn't the market itself can still be told apart from it. */
+export const fundBenchmarks = (stock: Pick<Stock, "symbol" | "name" | "sector" | "currency">): Benchmarks | null =>
+  isBroadFund(stock) || isDollarFund(stock.symbol) ? null : { market: tradesInCanada(stock) ? CANADIAN_MARKET : US_MARKET, isForFund: true };

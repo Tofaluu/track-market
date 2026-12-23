@@ -1,6 +1,6 @@
 // Downloads what a stock's split needs: its own prices, its market's and its sector's.
 import { splitDays, withDividends, type DaySplit } from "./attribution";
-import { benchmarksFor, type Benchmarks } from "./benchmarks";
+import { benchmarksFor, fundBenchmarks, isFund, type Benchmarks } from "./benchmarks";
 import { fetchDailyHistory, formatYahooSymbol, type Dividend } from "./services/yahooFinance";
 import type { Stock } from "./stocks";
 
@@ -10,7 +10,7 @@ export type MoveSplit =
 
 /** `countsDividends` splits what a shareholder earned, not just what the price did. */
 export async function loadSplit(stock: Stock, range: "2y" | "10y" = "2y", countsDividends = false): Promise<MoveSplit> {
-  const benchmarks = benchmarksFor(stock);
+  const benchmarks = isFund(stock) ? fundBenchmarks(stock) : benchmarksFor(stock);
   if (!benchmarks) return { status: "fund" };
   const before = benchmarks.sector?.before;
   const symbols = [formatYahooSymbol(stock.symbol, stock.sector, stock.currency), benchmarks.market.symbol, ...(benchmarks.sector ? [benchmarks.sector.symbol] : []), ...(before ? [before] : [])];
@@ -27,5 +27,5 @@ export async function loadSplit(stock: Stock, range: "2y" | "10y" = "2y", counts
   const earlier = isYounger && older.length > 0 ? splitDays(closes, market, older) : marketOnly;
   const days = [...earlier.filter((day) => since === undefined || day.date < since), ...withSector];
   const sectorFund = benchmarks.sector && { ...benchmarks.sector, since: isYounger ? since : undefined };
-  return { status: "ready", days, benchmarks: withSector.length > 0 ? { market: benchmarks.market, sector: sectorFund } : { market: benchmarks.market }, dividends: histories[0].dividends };
+  return { status: "ready", days, benchmarks: withSector.length > 0 ? { market: benchmarks.market, sector: sectorFund } : { market: benchmarks.market, isForFund: benchmarks.isForFund }, dividends: histories[0].dividends };
 }

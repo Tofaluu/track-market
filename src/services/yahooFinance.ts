@@ -133,7 +133,11 @@ const CHART_QUERIES: Record<Timeframe, string> = {
 };
 
 export async function fetchPriceChart(symbol: string, timeframe: Timeframe, sector?: string, currency?: string): Promise<PriceChart | null> {
-  const result = await fetchChart(formatYahooSymbol(symbol, sector, currency), CHART_QUERIES[timeframe], 6000);
+  const yahooSymbol = formatYahooSymbol(symbol, sector, currency);
+  const [result, daily] = await Promise.all([
+    fetchChart(yahooSymbol, CHART_QUERIES[timeframe], 6000),
+    timeframe === "1D" ? [] : fetchDailyCloses(yahooSymbol, timeframe === "5Y" ? "10y" : "2y"),
+  ]);
   if (!result) return null;
   const isIntraday = timeframe === "1D" || timeframe === "5D";
   const hasYear = timeframe === "1Y" || timeframe === "5Y";
@@ -155,8 +159,11 @@ export async function fetchPriceChart(symbol: string, timeframe: Timeframe, sect
   if (points.length === 0) return null;
 
   const { meta } = result;
+  // For Toronto listings Yahoo gives the first day's own close here instead of the one before it
+  const firstDay = tradingDay(points[0].timestamp, meta.exchangeTimezoneName);
+  const closeBefore = daily.filter((day) => day.date < firstDay).pop()?.close;
   return {
-    startingClose: meta.chartPreviousClose || points[0].price,
+    startingClose: closeBefore ?? (meta.chartPreviousClose || points[0].price),
     currentPrice: meta.regularMarketPrice || points[points.length - 1].price,
     dayHigh: centsOr(meta.regularMarketDayHigh),
     dayLow: centsOr(meta.regularMarketDayLow),
@@ -253,7 +260,8 @@ export async function searchListings(query: string): Promise<Listing[] | null> {
       if (quote.quoteType !== "EQUITY" && !isFund) return [];
       return {
         symbol: appSymbol(quote.symbol, isCanadian),
-        name: quote.longname ?? quote.shortname ?? quote.symbol,
+        // A Canadian receipt for a US share goes by the company's own name otherwise
+        name: `${quote.longname ?? quote.shortname ?? quote.symbol}${/\bCDR\b/.test(quote.shortname ?? "") ? " (CDR)" : ""}`,
         sector: isFund ? "ETF" : [quote.industryDisp, quote.sectorDisp].filter(Boolean).join(" · "),
         exchange: quote.exchDisp ?? quote.exchange,
         currency: isCanadian ? ("CAD" as const) : ("USD" as const),

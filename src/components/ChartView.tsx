@@ -1,5 +1,6 @@
 // Price chart: explains the stretch on screen, or any part of it that's selected.
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { isBroadFund } from "../benchmarks";
 import { companyName, formatPercentChange, formatPrice, formatSignedChange, formatVolume } from "../format";
 import { addUp, growthOf, standoutDays, type DaySplit } from "../attribution";
 import { fetchPriceChart, formatYahooSymbol, tradingDay, type ChartPoint, type PriceChart, type Timeframe } from "../services/yahooFinance";
@@ -470,6 +471,7 @@ export function ChartView({ stock }: ChartViewProps) {
         </WhyItMoved>
       )}
       {split.status === "failed" && canExplain && <p class="shrink-0 pb-4 text-sm text-ink-muted">Some prices are missing, so this move can’t be split right now. Try again in a minute.</p>}
+      {split.status === "fund" && isBroadFund(stock) && <p class="shrink-0 pb-4 text-sm text-ink-muted">This fund holds most of a stock market, so its moves are the market’s own.</p>}
       {split.status === "too-new" && canExplain && (
         <p class="shrink-0 pb-4 text-sm text-ink-muted">{companyName(stock.name)} hasn’t traded for a year yet, so its moves can’t be split.</p>
       )}

@@ -64,7 +64,7 @@ export function WhyItMoved({ days, company, benchmarks, when, dividends = 0, new
         />
       </div>
       <p class="mt-3 text-xs text-ink-subtle">{describeFollowing(split, company, benchmarks)} Compared with {[benchmarks.market.symbol, benchmarks.sector?.symbol].filter(Boolean).join(" and ")}.
-        {!benchmarks.sector && ` There’s no fund for its sector, so anything the whole sector did counts as ${company} itself.`}
+        {!benchmarks.sector && !benchmarks.isForFund && ` There’s no fund for its sector, so anything the whole sector did counts as ${company} itself.`}
         {isBeforeFund && (sector.before ? ` Before ${sector.symbol} existed, with ${sector.before}.` : ` ${sector.symbol} is newer than that, so what the sector did before it counts as ${company} itself.`)}
         {factors && ` Over this long, the parts multiply: ${times(factors.market)}${sector ? ` × ${times(factors.sector)}` : ""} × ${times(factors.own)} = ${times(1 + split.total)}.`}
       </p>

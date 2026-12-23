@@ -224,7 +224,7 @@ const inBoth = (price: number, currency: Currency, usdToCad: number) =>
   currency === "USD" ? { price: roundPrice(price * usdToCad), usd: price } : { price: roundPrice(price), usd: price / usdToCad };
 
 /** `warning` marks a row worth a second look before importing it. */
-export type ImportedTrade = Trade & { currency: Currency; paid: number; warning?: string };
+export type ImportedTrade = Trade & { currency: Currency; paid: number; warning?: string; /** So far from the day's price that it may be another company */ isFarOff?: boolean };
 export type Imported = { trades: ImportedTrade[]; skipped: string[]; splits: Record<string, StockSplit[]> };
 
 /** One listing a symbol could mean, and the currency its prices would be in. */
@@ -236,7 +236,7 @@ const SHARE_CLASSES: Record<string, string> = { BRKA: "BRK-A", BRKB: "BRK-B", BF
 /** Companies that changed their letters, and the day they did. Yahoo keeps the whole history under the new ones. */
 const RENAMED: Record<string, [symbol: string, on: string]> = {
   FB: ["META", "2022-06-09"], SQ: ["XYZ", "2025-01-21"], ANTM: ["ELV", "2022-06-28"], UTX: ["RTX", "2020-04-03"], PCLN: ["BKNG", "2018-02-27"],
-  FI: ["FISV", "2025-11-11"], ABC: ["COR", "2023-08-30"], NLOK: ["GEN", "2022-11-08"], WLTW: ["WTW", "2022-01-10"], COG: ["CTRA", "2021-10-04"],
+  FI: ["FISV", "2025-11-11"], ABC: ["COR", "2023-08-30"], NLOK: ["GEN", "2022-11-08"], WLTW: ["WTW", "2022-01-10"], SPLG: ["SPYM", "2025-10-31"], MMC: ["MRSH", "2026-01-14"], AMRK: ["GOLD", "2025-12-02"], GOLD: ["B", "2025-05-09"], BLL: ["BALL", "2022-05-10"], PKI: ["RVTY", "2023-05-16"],
   GPS: ["GAP", "2024-08-22"], FLT: ["CPAY", "2024-03-25"],
 };
 const nowCalled = (row: ImportRow): ImportRow => {
@@ -245,9 +245,9 @@ const nowCalled = (row: ImportRow): ImportRow => {
 };
 
 function candidatesFor({ symbol, currency }: ImportRow): Candidate[] {
-  const isMarked = /\.(TO|V|NE|CN)$/.test(symbol);
+  const isMarked = /\.(TO|VN?|NE|CN)$/.test(symbol);
   // Yahoo writes share classes with a dash: BRK-B
-  const yahoo = isMarked ? symbol.replace(/\.(?=.*\.)/g, "-") : (SHARE_CLASSES[symbol] ?? symbol.replace(".", "-"));
+  const yahoo = isMarked ? symbol.replace(/\.VN$/, ".V").replace(/\.(?=.*\.)/g, "-") : (SHARE_CLASSES[symbol] ?? symbol.replace(".", "-"));
   const canadian = appSymbol(isMarked ? yahoo : `${yahoo}.TO`, true);
   const american = appSymbol(yahoo, false);
   if (isMarked) return [{ symbol: canadian, priced: currency ?? "CAD" }];
@@ -290,8 +290,13 @@ export async function buildTrades(rows: ImportRow[], now = new Date()): Promise<
   await Promise.all(
     [...groups.values()].map(async (group) => {
       const all = candidatesFor(group[0]);
-      await Promise.all(all.map(async ({ symbol }) => histories.set(symbol, await fetchDailyHistory(formatYahooSymbol(symbol), "10y"))));
-      const listed = all.filter(({ symbol }) => histories.get(symbol)!.closes.length > 0);
+      const findListed = async (candidates: Candidate[]) => {
+        await Promise.all(candidates.map(async ({ symbol }) => histories.set(symbol, await fetchDailyHistory(formatYahooSymbol(symbol), "10y"))));
+        return candidates.filter(({ symbol }) => histories.get(symbol)!.closes.length > 0);
+      };
+      let listed = await findListed(all);
+      // Only then the smaller Canadian exchanges, which few files need
+      if (listed.length === 0 && !group[0].symbol.includes(".")) listed = await findListed([".V", ".NE", ".CN"].map((exchange) => ({ symbol: group[0].symbol + exchange, priced: group[0].currency ?? "CAD" })));
       if (listed.length === 0) {
         skipped.add(`${group[0].symbol} (no prices: taken over, delisted, or not a US or Canadian stock)`);
         return;
@@ -344,6 +349,7 @@ export async function buildTrades(rows: ImportRow[], now = new Date()): Promise<
           paid,
           currency,
           warning,
+          isFarOff: !row.isTransfer && error !== null && error > FAR_OFF,
         });
       }
     }),
@@ -351,7 +357,16 @@ export async function buildTrades(rows: ImportRow[], now = new Date()): Promise<
 
   // A file that starts partway through can sell shares it never shows being bought
   const splits = Object.fromEntries([...histories].map(([symbol, { splits: found }]) => [symbol, found]));
+  const { kept, tooMany } = withoutOverselling(trades, splits);
+  tooMany.forEach((reason) => skipped.add(reason));
+  if (kept.length === 0) throw new Error("None of those trades could be matched to a US or Canadian stock.");
+  return { trades: kept, skipped: [...skipped], splits };
+}
+
+/** Drops or trims sales of more shares than the trades before them bought. */
+export function withoutOverselling(trades: ImportedTrade[], splits: Imported["splits"]): { kept: ImportedTrade[]; tooMany: string[] } {
   const held = new Map<string, number>();
+  const tooMany: string[] = [];
   const kept = inOrder(adjustForSplits(trades, splits)).flatMap((adjusted) => {
     const after = (held.get(adjusted.symbol) ?? 0) + signedShares(adjusted);
     // Brokers round part shares, so selling them all can come out a sliver over
@@ -361,12 +376,11 @@ export async function buildTrades(rows: ImportRow[], now = new Date()): Promise<
       return [original];
     }
     const owned = held.get(adjusted.symbol) ?? 0;
-    skipped.add(`${Number((-after).toFixed(3))} ${adjusted.symbol} (sold more than the file shows being bought)`);
+    tooMany.push(`${Number((-after).toFixed(3))} ${adjusted.symbol} (sold more than the file shows being bought)`);
     if (owned < 1e-3) return [];
     // The shares it does show were certainly sold
     held.set(adjusted.symbol, 0);
     return [{ ...original, quantity: (original.quantity * owned) / adjusted.quantity }];
   });
-  if (kept.length === 0) throw new Error("None of those trades could be matched to a US or Canadian stock.");
-  return { trades: kept, skipped: [...skipped], splits };
+  return { kept, tooMany };
 }

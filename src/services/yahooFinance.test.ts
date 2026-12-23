@@ -46,10 +46,19 @@ describe("fetchQuote", () => {
 
 describe("fetchPriceChart", () => {
   it("ends on the latest price even when Yahoo has left that day blank", async () => {
-    respond(chart(NVDA_META, [141.22, 141.44, null], NVDA_DAYS));
+    // No daily prices to check the starting close against
+    respond(chart(NVDA_META, [141.22, 141.44, null], NVDA_DAYS), chart({}));
+    vi.mocked(fetch).mockResolvedValue(new Response("{}", { status: 404 }));
     const loaded = await fetchPriceChart("NVDA", "1M");
     expect(loaded?.points.map((point) => [point.dateStr, point.price])).toEqual([["Dec 18", 141.22], ["Dec 21", 141.44], ["Dec 22", 134.93]]);
     expect(loaded?.startingClose).toBe(125.53);
+  });
+
+  it("starts from the close before the first day, which Yahoo gets wrong for Toronto", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url) =>
+      String(url).includes("range=6mo") ? chart({ ...NVDA_META, chartPreviousClose: 152.97 }, [152.97, 155], NVDA_DAYS.slice(1)) : chart(NVDA_META, [151.58, 152.97, 155], NVDA_DAYS),
+    );
+    expect((await fetchPriceChart("SHOP.TO", "6M"))?.startingClose).toBe(151.58);
   });
 
   it("drops blank ticks inside a day", async () => {

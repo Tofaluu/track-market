@@ -27,3 +27,9 @@ it("counts only whole-market funds as the market", () => {
   expect(broad("BND", "Vanguard Total Bond Market Index Fund ETF Shares")).toBe(false);
   expect(broad("XBI", "State Street SPDR S&P Biotech ETF")).toBe(false);
 });
+
+it("compares a Canadian receipt for a US share with the US market", () => {
+  const receipt = { symbol: "AAPL.TO", name: "Apple Inc. (CDR)", sector: "Consumer Electronics · Technology", currency: "CAD" };
+  expect(benchmarksFor(receipt)).toMatchObject({ market: { symbol: "SPY" }, sector: { symbol: "XLK" } });
+  expect(benchmarksFor({ ...receipt, name: "Apple Inc." })).toMatchObject({ market: { symbol: "XIC.TO" } });
+});

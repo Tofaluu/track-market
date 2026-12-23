@@ -397,10 +397,17 @@ class StockStore {
     return ["Date,Symbol,Action,Quantity,Price,Currency", ...lines].join("\n");
   }
 
-  async importTrades({ trades: found }: Imported) {
-    const trades = found.map(({ warning, paid, currency, ...trade }) => trade);
+  /** `adds` keeps the trades already here, for people with more than one broker. */
+  async importTrades({ trades: found }: Pick<Imported, "trades">, adds = false) {
+    const keyOf = (trade: Trade) => [dayOfTrade(trade), trade.symbol, trade.trade_type, trade.quantity, trade.price].join();
+    const before = adds ? this.rawTrades.value : [];
+    // The same file read twice shouldn't count twice, but two equal trades in one file are two trades
+    const here = new Set(before.map(keyOf));
+    const fresh = found.map(({ warning, isFarOff, paid, currency, ...trade }) => ({ ...trade, id: crypto.randomUUID() })).filter((trade) => !here.has(keyOf(trade)));
+    if (adds && fresh.length === 0) return this.showToast("Those trades are all here already.");
+    const trades: Trade[] = [...before, ...fresh];
     const currency = this.currency.value;
-    const cash = { amount: 0, currency, isFunded: true };
+    const cash = adds ? this.startedWith.value : { amount: 0, currency, isFunded: true };
     // The starter list is only an example, so it makes way for the real thing
     if (read<boolean>(STARTER_KEY)) {
       const symbols = new Set(trades.map((trade) => trade.symbol));
@@ -409,7 +416,7 @@ class StockStore {
     }
     // Sold stocks need their sector too, to split what they did while they were held
     await this.listStocks(trades.map((trade) => trade.symbol));
-    this.replaceGuest({ trades, isSample: false, cash }, `Imported ${trades.length} ${trades.length === 1 ? "trade" : "trades"}.`);
+    this.replaceGuest({ trades, isSample: false, cash }, `${adds ? "Added" : "Imported"} ${fresh.length} ${fresh.length === 1 ? "trade" : "trades"}.`);
   }
 
   /** Swaps in another portfolio, with a way back to the one it replaces. */

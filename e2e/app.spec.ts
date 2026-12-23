@@ -142,6 +142,10 @@ test("a broker's file becomes a portfolio, and the sample can be brought back", 
   await expect(dialog).toContainText("2 trades in 2 stocks. Check the 2 marked below first.");
   await expect(dialog).toContainText("XYZ (sold more than the file shows being bought)");
   await expect(dialog.getByRole("row", { name: /NVDA/ })).toContainText(/closed at [\d.]+ USD that day/);
+  // Too far off to trust until someone says so
+  await expect(dialog.getByRole("button", { name: "Import", exact: true })).toBeDisabled();
+  await dialog.getByRole("row", { name: /NVDA/ }).getByRole("checkbox").check();
+  await dialog.getByRole("row", { name: /KO/ }).getByRole("checkbox").check();
   await dialog.getByRole("button", { name: "Import", exact: true }).click();
 
   const holdings = page.getByRole("region", { name: "Holdings" });
