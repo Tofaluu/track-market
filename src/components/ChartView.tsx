@@ -1,23 +1,44 @@
 // Stock detail: live quote header, interactive Yahoo Finance price chart and key stats.
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { formatPercentChange, formatPrice, formatSignedChange, formatVolume } from "../format";
-import { fetchYahooChartSeries, type YahooChartPoint, type YahooHistoricalChart } from "../services/yahooFinance";
+import { companyName, formatPercentChange, formatPrice, formatSignedChange, formatVolume } from "../format";
+import { standoutDays, type DaySplit } from "../attribution";
+import { fetchYahooChartSeries, tradingDay, type YahooChartPoint, type YahooHistoricalChart } from "../services/yahooFinance";
 import { store } from "../state";
 import type { Stock } from "../stocks";
 import { btn, label, segment, segmented, size } from "./ui";
+import { useMoveSplit } from "./useMoveSplit";
 import { usePriceTick } from "./usePriceTick";
+import { WhyItMoved } from "./WhyItMoved";
 
 type Timeframe = "1D" | "5D" | "1M" | "6M" | "1Y" | "5Y" | "ALL";
 
-const TIMEFRAMES: { label: string; value: Timeframe; long: string }[] = [
-  { label: "1D", value: "1D", long: "today" },
-  { label: "5D", value: "5D", long: "the past 5 days" },
-  { label: "1M", value: "1M", long: "the past month" },
-  { label: "6M", value: "6M", long: "the past 6 months" },
-  { label: "1Y", value: "1Y", long: "the past year" },
-  { label: "5Y", value: "5Y", long: "the past 5 years" },
-  { label: "ALL", value: "ALL", long: "all time" },
+const TIMEFRAMES: { value: Timeframe; long: string; when: string }[] = [
+  { value: "1D", long: "today", when: "today" },
+  { value: "5D", long: "the past 5 days", when: "over the past 5 days" },
+  { value: "1M", long: "the past month", when: "over the past month" },
+  { value: "6M", long: "the past 6 months", when: "over the past 6 months" },
+  { value: "1Y", long: "the past year", when: "over the past year" },
+  { value: "5Y", long: "the past 5 years", when: "over the past 5 years" },
+  { value: "ALL", long: "all time", when: "since it listed" },
 ];
+
+/** Timeframes whose points are whole days or weeks, so any stretch of them can be explained */
+const EXPLAINABLE: Timeframe[] = ["1M", "6M", "1Y", "5Y"];
+const DRAG_START_PX = 6;
+
+/** Point indexes on the chart; the same number twice is a single point. */
+type Selection = { from: number; to: number };
+
+const dayOf = (point: YahooChartPoint) => tradingDay(point.timestamp);
+const shortDate = (date: string) =>
+  new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+
+/** Google News for a company around a stretch of days. */
+function newsLink(company: string, from: string, to: string): string {
+  const shift = (date: string, days: number) => new Date(Date.parse(date) + days * 86_400_000).toISOString().slice(0, 10);
+  const query = `"${company}" stock after:${shift(from, -2)} before:${shift(to, 2)}`;
+  return `https://news.google.com/search?q=${encodeURIComponent(query)}`;
+}
 
 const PADDING = { top: 20, right: 72, bottom: 32, left: 12 };
 
@@ -31,7 +52,8 @@ export function ChartView({ stock }: ChartViewProps) {
   const [isLoading, setIsLoading] = useState(true);
   const [hasError, setHasError] = useState(false);
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
-  const [selectedPoint, setSelectedPoint] = useState<YahooChartPoint | null>(null);
+  const [selection, setSelection] = useState<Selection | null>(null);
+  const dragRef = useRef<{ index: number; x: number } | null>(null);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [dimensions, setDimensions] = useState({ width: 700, height: 380 });
@@ -63,7 +85,7 @@ export function ChartView({ stock }: ChartViewProps) {
     setIsLoading(true);
     setHasError(false);
     setHoveredIndex(null);
-    setSelectedPoint(null);
+    setSelection(null);
     const result = await fetchYahooChartSeries(stock.symbol, tf, stock.sector, stock.currency);
     // A newer stock or timeframe was picked while this one loaded
     if (request !== requestRef.current) return;
@@ -99,9 +121,49 @@ export function ChartView({ stock }: ChartViewProps) {
   const points = isStale ? [] : chartData?.points || [];
   const baselinePrice = useMemo(() => {
     if (!chartData) return stock.price;
-    if (timeframe === "1D") return chartData.previousClose;
-    return points[0]?.price ?? chartData.previousClose;
+    // "All time" starts at the first price there is; everything else is measured from the close before it
+    return timeframe === "ALL" ? (points[0]?.price ?? stock.price) : chartData.previousClose;
   }, [chartData, timeframe, points, stock.price]);
+
+  // How the stretch on screen, or the part of it that's selected, splits into market, sector and company
+  const split = useMoveSplit(stock, timeframe === "5Y" ? "10y" : "2y");
+  const canExplain = EXPLAINABLE.includes(timeframe);
+  const daysBetween = (first: number, last: number): DaySplit[] => {
+    if (split.status !== "ready" || points.length === 0) return [];
+    const start = dayOf(points[first]);
+    const end = points[last + 1] && dayOf(points[last + 1]);
+    return split.days.filter((day) => day.date >= start && (!end || day.date < end));
+  };
+  const shownDays = useMemo(
+    () => (timeframe === "1D" && split.status === "ready" ? split.days.slice(-1) : timeframe === "ALL" ? [] : daysBetween(0, points.length - 1)),
+    [split, points, timeframe],
+  );
+  const explainedDays = useMemo(() => {
+    if (!selection || timeframe === "1D" || points.length === 0) return shownDays;
+    if (timeframe === "5D") return split.status === "ready" ? split.days.filter((day) => day.date === dayOf(points[selection.to])) : [];
+    return selection.from === selection.to ? daysBetween(selection.from, selection.to) : daysBetween(selection.from + 1, selection.to);
+  }, [selection, shownDays]);
+
+  // Where the price would be if only the market and its sector had moved it
+  const expected = useMemo(() => {
+    if (!canExplain || shownDays.length === 0) return [];
+    let price = baselinePrice;
+    let next = 0;
+    return points.map((_, i) => {
+      const end = points[i + 1] && dayOf(points[i + 1]);
+      for (; next < shownDays.length && (!end || shownDays[next].date < end); next++) {
+        price *= 1 + shownDays[next].market + shownDays[next].sector;
+      }
+      return price;
+    });
+  }, [shownDays, points, baselinePrice, canExplain]);
+  const standouts = useMemo(
+    () =>
+      canExplain
+        ? standoutDays(shownDays).map((day) => ({ day, index: points.reduce((found, point, i) => (dayOf(point) <= day.date ? i : found), 0) }))
+        : [],
+    [shownDays, points, canExplain],
+  );
 
   // Until the first live quote arrives, the chart's own data is the most accurate price.
   const live =
@@ -118,14 +180,18 @@ export function ChartView({ stock }: ChartViewProps) {
         : null
       : { price: stock.price, change: stock.change, percentChange: stock.percentChange };
 
-  // The header follows the live quote unless the user pinned a point on the chart
+  const isRange = selection !== null && selection.from !== selection.to;
+  const selectedPoint = selection && points[selection.to];
+  const firstPrice = isRange ? points[selection.from].price : baselinePrice;
+  const from = (start: number, price: number) => ({ change: price - start, percentChange: start > 0 ? ((price - start) / start) * 100 : 0 });
+
+  // The header follows the live quote unless the user picked a point or a stretch of the chart
   const displayPrice = selectedPoint ? selectedPoint.price : live?.price;
-  const displayChange = selectedPoint ? Number((selectedPoint.price - baselinePrice).toFixed(2)) : live?.change ?? 0;
-  const displayPercentChange = selectedPoint
-    ? baselinePrice > 0
-      ? Number((((selectedPoint.price - baselinePrice) / baselinePrice) * 100).toFixed(2))
-      : 0
-    : live?.percentChange ?? 0;
+  const { change: displayChange, percentChange: displayPercentChange } = selectedPoint
+    ? from(firstPrice, selectedPoint.price)
+    : timeframe !== "1D" && chartData && !isStale && live
+      ? from(baselinePrice, live.price)
+      : { change: live?.change ?? 0, percentChange: live?.percentChange ?? 0 };
   const isPositive = displayChange >= 0;
   const tick = usePriceTick(stock.synced === false ? null : stock.price, stock.symbol);
 
@@ -156,6 +222,11 @@ export function ChartView({ stock }: ChartViewProps) {
     if (timeframe === "1D" && chartData?.previousClose) {
       min = Math.min(min, chartData.previousClose);
       max = Math.max(max, chartData.previousClose);
+    }
+    const [lowest, highest] = [min, max];
+    for (const price of expected) {
+      min = Math.min(min, price);
+      max = Math.max(max, price);
     }
 
     const diff = max - min;
@@ -189,8 +260,8 @@ export function ChartView({ stock }: ChartViewProps) {
       if (pt) labels.push({ text: timeframe === "1D" ? pt.timeStr : pt.dateStr, x: sx(idx) });
     }
 
-    return { minPrice: min, maxPrice: max, scaleX: sx, scaleY: sy, pathD: d, areaD: area, yTicks: ticks, xLabels: labels };
-  }, [points, timeframe, chartData?.previousClose, plotWidth, plotHeight]);
+    return { minPrice: lowest, maxPrice: highest, scaleX: sx, scaleY: sy, pathD: d, areaD: area, yTicks: ticks, xLabels: labels };
+  }, [points, expected, timeframe, chartData?.previousClose, plotWidth, plotHeight]);
 
   const indexAtClientX = (clientX: number) => {
     const rect = containerRef.current!.getBoundingClientRect();
@@ -198,19 +269,35 @@ export function ChartView({ stock }: ChartViewProps) {
     return Math.round(((clamped - PADDING.left) / plotWidth) * (points.length - 1));
   };
 
+  const onPointerDown = (e: PointerEvent) => {
+    if (!containerRef.current || points.length === 0 || e.button !== 0) return;
+    // A finger dragging along the chart reads prices; only a mouse has a spare gesture for picking a stretch
+    if (e.pointerType === "mouse" && canExplain) dragRef.current = { index: indexAtClientX(e.clientX), x: e.clientX };
+  };
+
   const onPointerMove = (e: PointerEvent) => {
     if (!containerRef.current || points.length === 0) return;
-    setHoveredIndex(indexAtClientX(e.clientX));
+    const index = indexAtClientX(e.clientX);
+    const drag = dragRef.current;
+    if (drag && Math.abs(e.clientX - drag.x) >= DRAG_START_PX && index !== drag.index) {
+      setHoveredIndex(null);
+      setSelection({ from: Math.min(drag.index, index), to: Math.max(drag.index, index) });
+      return;
+    }
+    setHoveredIndex(index);
   };
 
   const onPointerUp = (e: PointerEvent) => {
     if (!containerRef.current || points.length === 0) return;
-    const pt = points[indexAtClientX(e.clientX)];
-    if (pt) setSelectedPoint(pt);
+    const drag = dragRef.current;
+    dragRef.current = null;
+    if (drag && Math.abs(e.clientX - drag.x) >= DRAG_START_PX) return;
+    const index = indexAtClientX(e.clientX);
+    setSelection({ from: index, to: index });
     if (e.pointerType !== "mouse") setHoveredIndex(null);
   };
 
-  // Arrow keys scrub the chart, Enter pins the point, Escape returns to live.
+  // Arrow keys scrub the chart, Enter picks the point, Shift+Enter picks everything back to it, Escape returns to live.
   const onKeyDown = (e: KeyboardEvent) => {
     if (points.length === 0) return;
     const current = hoveredIndex ?? points.length - 1;
@@ -221,12 +308,16 @@ export function ChartView({ stock }: ChartViewProps) {
     else if (e.key === "Home") next = 0;
     else if (e.key === "End") next = points.length - 1;
     else if (e.key === "Enter" && hoveredIndex !== null) {
-      setSelectedPoint(points[hoveredIndex]);
+      setSelection(
+        e.shiftKey && selection && canExplain
+          ? { from: Math.min(selection.from, hoveredIndex), to: Math.max(selection.from, hoveredIndex) }
+          : { from: hoveredIndex, to: hoveredIndex },
+      );
       e.preventDefault();
       return;
     } else if (e.key === "Escape") {
       setHoveredIndex(null);
-      setSelectedPoint(null);
+      setSelection(null);
       return;
     }
     if (next !== null) {
@@ -237,14 +328,24 @@ export function ChartView({ stock }: ChartViewProps) {
 
   const hoveredPoint = hoveredIndex !== null ? points[hoveredIndex] ?? null : null;
   const hovered = hoveredPoint && hoveredIndex !== null ? { x: scaleX(hoveredIndex), y: scaleY(hoveredPoint.price) } : null;
-  const selectedIndex = selectedPoint ? points.findIndex((p) => p.timestamp === selectedPoint.timestamp) : -1;
-  const selected = selectedPoint && selectedIndex !== -1 ? { x: scaleX(selectedIndex), y: scaleY(selectedPoint.price) } : null;
+  const selected = selection && selectedPoint ? { x: scaleX(selection.to), y: scaleY(selectedPoint.price) } : null;
   const prevCloseY = timeframe === "1D" && chartData?.previousClose ? scaleY(chartData.previousClose) : null;
 
   const lineClass = isPositive ? "stroke-up" : "stroke-down";
   const gradientId = `chart-fill-${stock.symbol}`;
   const currency = stock.currency || "USD";
-  const timeframeLong = TIMEFRAMES.find((t) => t.value === timeframe)!.long;
+  const { long: timeframeLong, when: timeframeWhen } = TIMEFRAMES.find((t) => t.value === timeframe)!;
+  const lastDay = explainedDays[explainedDays.length - 1]?.date;
+  const isToday = lastDay === tradingDay(Date.now() / 1000);
+  const when = isRange
+    ? `from ${shortDate(dayOf(points[selection.from]))} to ${shortDate(dayOf(points[selection.to]))}`
+    : selection && timeframe !== "1D" && lastDay
+      ? explainedDays.length > 1
+        ? `in the week of ${shortDate(explainedDays[0].date)}`
+        : `on ${shortDate(lastDay)}`
+      : timeframe === "1D" && lastDay && !isToday
+        ? `on ${shortDate(lastDay)}`
+        : timeframeWhen;
   const changeFor = (price: number) => ({
     abs: price - baselinePrice,
     pct: baselinePrice > 0 ? ((price - baselinePrice) / baselinePrice) * 100 : 0,
@@ -258,12 +359,12 @@ export function ChartView({ stock }: ChartViewProps) {
       : "";
 
   const stats: [string, string][] = [
-    ["Prev close", chartData?.previousClose ? formatPrice(chartData.previousClose) : "—"],
+    [timeframe === "1D" ? "Prev close" : "Started at", chartData?.previousClose ? formatPrice(baselinePrice) : "—"],
     [
       "Day range",
       chartData?.dayLow && chartData?.dayHigh ? `${formatPrice(chartData.dayLow)} – ${formatPrice(chartData.dayHigh)}` : "—",
     ],
-    [`${TIMEFRAMES.find((t) => t.value === timeframe)!.label} range`, minPrice > 0 ? `${formatPrice(minPrice)} – ${formatPrice(maxPrice)}` : "—"],
+    [`${timeframe} range`, minPrice > 0 ? `${formatPrice(minPrice)} – ${formatPrice(maxPrice)}` : "—"],
     [
       "52-week range",
       chartData?.fiftyTwoWeekLow && chartData?.fiftyTwoWeekHigh
@@ -274,7 +375,7 @@ export function ChartView({ stock }: ChartViewProps) {
   ];
 
   return (
-    <div class="flex h-full min-h-0 flex-1 flex-col overflow-y-auto bg-canvas px-4 py-5 sm:px-6 md:overflow-hidden">
+    <div class="flex h-full min-h-0 flex-1 flex-col overflow-y-auto bg-canvas px-4 py-5 sm:px-6 ">
       <header class="flex shrink-0 flex-wrap items-start justify-between gap-x-6 gap-y-4 pb-5">
         {/* Keyed so switching stocks fades the new name and price in */}
         <div key={stock.symbol} class="enter-fade min-w-0">
@@ -320,14 +421,18 @@ export function ChartView({ stock }: ChartViewProps) {
               </span>
             )}
             <span class="text-xs text-ink-subtle">
-              {selectedPoint
-                ? `${selectedPoint.dateStr}, ${selectedPoint.timeStr}`
-                : store.isMarketOpen.value
-                  ? "Live"
-                  : "At close"}
+              {isRange
+                ? `${points[selection.from].dateStr} – ${points[selection.to].dateStr}`
+                : selectedPoint
+                  ? timeframe === "1D" || timeframe === "5D" ? `${selectedPoint.dateStr}, ${selectedPoint.timeStr}` : selectedPoint.dateStr
+                  : timeframe !== "1D"
+                    ? timeframeLong
+                    : store.isMarketOpen.value
+                      ? "Live"
+                      : "At close"}
             </span>
-            {selectedPoint && (
-              <button type="button" onClick={() => setSelectedPoint(null)} class={`${btn.ghost} ${size.sm} -my-1`}>
+            {selection && (
+              <button type="button" onClick={() => setSelection(null)} class={`${btn.ghost} ${size.sm} -my-1`}>
                 Back to live
               </button>
             )}
@@ -359,16 +464,26 @@ export function ChartView({ stock }: ChartViewProps) {
                 aria-pressed={timeframe === tf.value}
                 onClick={() => {
                   setTimeframe(tf.value);
-                  setSelectedPoint(null);
+                  setSelection(null);
                 }}
                 class={`${segment(timeframe === tf.value)} h-7 tabular-nums max-sm:flex-1`}
               >
-                {tf.label}
+                {tf.value}
               </button>
             ))}
           </div>
         </div>
       </header>
+
+      {split.status === "ready" && explainedDays.length > 0 && (
+        <WhyItMoved
+          days={explainedDays}
+          company={companyName(stock.name)}
+          benchmarks={split.benchmarks}
+          when={when}
+          newsLink={newsLink(companyName(stock.name), explainedDays[0].date, lastDay)}
+        />
+      )}
 
       <div
         ref={containerRef}
@@ -377,9 +492,13 @@ export function ChartView({ stock }: ChartViewProps) {
         aria-roledescription="price chart"
         aria-label={`${stock.symbol} price chart, ${timeframeLong}`}
         aria-describedby={summary ? `chart-summary-${stock.symbol}` : undefined}
+        onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
-        onPointerLeave={() => setHoveredIndex(null)}
+        onPointerLeave={() => {
+          setHoveredIndex(null);
+          dragRef.current = null;
+        }}
         onPointerCancel={() => setHoveredIndex(null)}
         onKeyDown={onKeyDown}
         onBlur={() => setHoveredIndex(null)}
@@ -433,6 +552,26 @@ export function ChartView({ stock }: ChartViewProps) {
               />
             )}
 
+            {isRange && (
+              <rect
+                x={scaleX(selection.from)}
+                y={PADDING.top}
+                width={scaleX(selection.to) - scaleX(selection.from)}
+                height={plotHeight}
+                class="fill-ink/8"
+              />
+            )}
+
+            {expected.length > 1 && (
+              <path
+                d={expected.map((price, i) => `${i === 0 ? "M" : "L"}${scaleX(i).toFixed(1)},${scaleY(price).toFixed(1)}`).join(" ")}
+                fill="none"
+                class="enter-fade stroke-ink-muted"
+                stroke-width="1.25"
+                stroke-dasharray="3 4"
+              />
+            )}
+
             {/* The line draws in once per load; live quotes then move its end without redrawing it */}
             <path d={areaD} fill={`url(#${gradientId})`} class="chart-area" />
             <path
@@ -457,7 +596,11 @@ export function ChartView({ stock }: ChartViewProps) {
               </text>
             ))}
 
-            {selected && (
+            {standouts.map(({ day, index }) => (
+              <circle key={day.date} cx={scaleX(index)} cy={scaleY(points[index].price)} r="4.5" class="enter-fade fill-canvas stroke-ink" stroke-width="1.75" />
+            ))}
+
+            {selected && !isRange && (
               <g>
                 <line x1={selected.x} y1={PADDING.top} x2={selected.x} y2={PADDING.top + plotHeight} class="stroke-ink-soft" stroke-width="1" />
                 <circle cx={selected.x} cy={selected.y} r="4" class="fill-ink" />
@@ -501,11 +644,26 @@ export function ChartView({ stock }: ChartViewProps) {
               <div class="text-ink-subtle tabular-nums">Vol {formatVolume(hoveredPoint.volume)}</div>
             )}
             <div class="mt-1 text-2xs text-ink-subtle">
-              {selectedPoint?.timestamp === hoveredPoint.timestamp ? "Pinned" : "Click or Enter to pin"}
+              {selection?.to === hoveredIndex ? "Selected" : canExplain ? "Click for this day, drag for a stretch" : "Click or Enter to pin"}
             </div>
           </div>
         )}
       </div>
+
+      {expected.length > 1 && (
+        <p class="mt-2.5 flex shrink-0 flex-wrap gap-x-5 gap-y-1 text-xs text-ink-subtle">
+          <span class="flex items-center gap-2">
+            <svg class="h-2 w-5" aria-hidden="true"><line x1="0" y1="4" x2="20" y2="4" class="stroke-ink-muted" stroke-width="1.25" stroke-dasharray="3 4" /></svg>
+            If only the market{split.status === "ready" && split.benchmarks.sector ? " and its sector" : ""} had moved it
+          </span>
+          {standouts.length > 0 && (
+            <span class="flex items-center gap-2">
+              <svg class="h-2.5 w-2.5" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="4" class="fill-canvas stroke-ink" stroke-width="1.5" /></svg>
+              Unusual days for {companyName(stock.name)} itself
+            </span>
+          )}
+        </p>
+      )}
 
       <dl class="mt-4 grid shrink-0 grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-3 lg:grid-cols-5">
         {stats.map(([name, value]) => (

@@ -49,3 +49,11 @@ export function formatVolume(value: number): string {
 export function changeArrow(value: number): string {
   return value >= 0 ? "↑" : "↓";
 }
+
+/** The name as it reads in a sentence: "Royal Bank of Canada (TSX/NYSE)" becomes "Royal Bank of Canada". */
+export function companyName(name: string): string {
+  return name
+    .replace(/\s*\(.*?\)/g, "")
+    .replace(/,? (Inc|Corporation|Corp|Holdings?|Company|Ltd|N\.V|PLC)\.?$/i, "")
+    .trim();
+}

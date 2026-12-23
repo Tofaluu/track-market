@@ -1,4 +1,5 @@
 import type { LivePriceResult, BatchPriceResult } from "./gemini";
+import type { DailyClose } from "../attribution";
 import { getStockExpectedCurrency } from "../stocks";
 
 /**
@@ -54,6 +55,24 @@ function getYahooEndpoints(queryPath: string): string[] {
   ];
 }
 
+/** Asks each endpoint in turn for a chart and returns the first usable reply. */
+async function fetchChart(queryPath: string, timeoutMs: number): Promise<any | null> {
+  for (const url of getYahooEndpoints(queryPath)) {
+    try {
+      const response = await fetch(url, {
+        signal: AbortSignal.timeout(timeoutMs),
+        headers: { Accept: "application/json" },
+      });
+      if (!response.ok) continue;
+      const result = (await response.json())?.chart?.result?.[0];
+      if (result?.meta) return result;
+    } catch {
+      // Try the next endpoint
+    }
+  }
+  return null;
+}
+
 /**
  * Fetches real-time price and day statistics from Yahoo Finance.
  * Uses the local Vite proxy (/api/yahoo) in development or direct fetch if available.
@@ -66,61 +85,35 @@ export async function fetchYahooFinanceQuote(
   const formattedSymbol = formatYahooSymbol(symbol, sector, currency);
   const expectedCur = getStockExpectedCurrency(symbol, sector, currency);
 
-  const queryPath = `/v8/finance/chart/${encodeURIComponent(formattedSymbol)}?interval=1d`;
-  const endpoints = getYahooEndpoints(queryPath);
+  const meta = (await fetchChart(`/v8/finance/chart/${encodeURIComponent(formattedSymbol)}?interval=1d`, 4000))?.meta;
+  if (typeof meta?.regularMarketPrice !== "number") return null;
 
-  for (const url of endpoints) {
-    try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 4000);
+  const price = meta.regularMarketPrice;
+  const prevClose = meta.chartPreviousClose ?? price;
+  const change = price - prevClose;
+  const percentChange =
+    typeof meta.regularMarketChangePercent === "number"
+      ? meta.regularMarketChangePercent
+      : prevClose > 0
+      ? (change / prevClose) * 100
+      : 0;
 
-      const response = await fetch(url, {
-        signal: controller.signal,
-        headers: {
-          Accept: "application/json",
-        },
-      });
-      clearTimeout(timeoutId);
-
-      if (!response.ok) continue;
-
-      const data = await response.json();
-      const meta = data?.chart?.result?.[0]?.meta;
-      if (!meta || typeof meta.regularMarketPrice !== "number") continue;
-
-      const price = meta.regularMarketPrice;
-      const prevClose = meta.chartPreviousClose ?? price;
-      const change = price - prevClose;
-      const percentChange =
-        typeof meta.regularMarketChangePercent === "number"
-          ? meta.regularMarketChangePercent
-          : prevClose > 0
-          ? (change / prevClose) * 100
-          : 0;
-
-      return {
-        price: Number(price.toFixed(2)),
-        change: Number(change.toFixed(2)),
-        percentChange: Number(percentChange.toFixed(2)),
-        dayHigh:
-          typeof meta.regularMarketDayHigh === "number"
-            ? Number(meta.regularMarketDayHigh.toFixed(2))
-            : undefined,
-        dayLow:
-          typeof meta.regularMarketDayLow === "number"
-            ? Number(meta.regularMarketDayLow.toFixed(2))
-            : undefined,
-        currency: meta.currency || expectedCur,
-        sourceText: `Yahoo Finance Live (${meta.fullExchangeName || meta.exchangeName || "Real-Time"})`,
-        timestamp: new Date().toLocaleTimeString(),
-      };
-    } catch {
-      // Try next endpoint candidate
-      continue;
-    }
-  }
-
-  return null;
+  return {
+    price: Number(price.toFixed(2)),
+    change: Number(change.toFixed(2)),
+    percentChange: Number(percentChange.toFixed(2)),
+    dayHigh:
+      typeof meta.regularMarketDayHigh === "number"
+        ? Number(meta.regularMarketDayHigh.toFixed(2))
+        : undefined,
+    dayLow:
+      typeof meta.regularMarketDayLow === "number"
+        ? Number(meta.regularMarketDayLow.toFixed(2))
+        : undefined,
+    currency: meta.currency || expectedCur,
+    sourceText: `Yahoo Finance Live (${meta.fullExchangeName || meta.exchangeName || "Real-Time"})`,
+    timestamp: new Date().toLocaleTimeString(),
+  };
 }
 
 /**
@@ -229,106 +222,114 @@ export async function fetchYahooChartSeries(
       break;
   }
 
-  const queryPath = `/v8/finance/chart/${encodeURIComponent(formattedSymbol)}?range=${yahooRange}&interval=${yahooInterval}`;
-  const endpoints = getYahooEndpoints(queryPath);
+  const result = await fetchChart(
+    `/v8/finance/chart/${encodeURIComponent(formattedSymbol)}?range=${yahooRange}&interval=${yahooInterval}`,
+    6000,
+  );
+  if (!result) return null;
+  const meta = result.meta;
 
-  for (const url of endpoints) {
-    try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 6000);
+  const timestamps: number[] = result.timestamp || [];
+  const quotes = result.indicators?.quote?.[0] || {};
+  const quoteValues: (number | null)[] = quotes.close || [];
+  const openValues: (number | null)[] = quotes.open || [];
+  const highValues: (number | null)[] = quotes.high || [];
+  const lowValues: (number | null)[] = quotes.low || [];
+  const volumeValues: (number | null)[] = quotes.volume || [];
 
-      const response = await fetch(url, {
-        signal: controller.signal,
-        headers: {
-          Accept: "application/json",
-        },
+  const points: YahooChartPoint[] = [];
+  for (let i = 0; i < timestamps.length; i++) {
+    const val = quoteValues[i];
+    if (typeof val === "number" && !isNaN(val)) {
+      const date = new Date(timestamps[i] * 1000);
+      const timeStr = date.toLocaleTimeString("en-US", {
+        hour: "numeric",
+        minute: "2-digit",
+        timeZone: "America/New_York",
       });
-      clearTimeout(timeoutId);
-
-      if (!response.ok) continue;
-
-      const data = await response.json();
-      const result = data?.chart?.result?.[0];
-      const meta = result?.meta;
-      if (!result || !meta) continue;
-
-      const timestamps: number[] = result.timestamp || [];
-      const quotes = result.indicators?.quote?.[0] || {};
-      const quoteValues: (number | null)[] = quotes.close || [];
-      const openValues: (number | null)[] = quotes.open || [];
-      const highValues: (number | null)[] = quotes.high || [];
-      const lowValues: (number | null)[] = quotes.low || [];
-      const volumeValues: (number | null)[] = quotes.volume || [];
-
-      const points: YahooChartPoint[] = [];
-      for (let i = 0; i < timestamps.length; i++) {
-        const val = quoteValues[i];
-        if (typeof val === "number" && !isNaN(val)) {
-          const date = new Date(timestamps[i] * 1000);
-          const timeStr = date.toLocaleTimeString("en-US", {
-            hour: "numeric",
-            minute: "2-digit",
-            timeZone: "America/New_York",
-          });
-          const dateStr = date.toLocaleDateString("en-US", {
-            month: "short",
-            day: "numeric",
-            year: range === "1Y" || range === "5Y" || range === "ALL" ? "numeric" : undefined,
-            timeZone: "America/New_York",
-          });
-          points.push({
-            timestamp: timestamps[i],
-            dateStr,
-            timeStr,
-            price: Number(val.toFixed(2)),
-            open: typeof openValues[i] === "number" ? Number(openValues[i]!.toFixed(2)) : undefined,
-            high: typeof highValues[i] === "number" ? Number(highValues[i]!.toFixed(2)) : undefined,
-            low: typeof lowValues[i] === "number" ? Number(lowValues[i]!.toFixed(2)) : undefined,
-            volume: typeof volumeValues[i] === "number" ? volumeValues[i]! : undefined,
-          });
-        }
-      }
-
-      if (points.length === 0) continue;
-
-      const dayHigh =
-        typeof meta.regularMarketDayHigh === "number"
-          ? Number(meta.regularMarketDayHigh.toFixed(2))
-          : undefined;
-      const dayLow =
-        typeof meta.regularMarketDayLow === "number"
-          ? Number(meta.regularMarketDayLow.toFixed(2))
-          : undefined;
-      const fiftyTwoWeekHigh =
-        typeof meta.fiftyTwoWeekHigh === "number"
-          ? Number(meta.fiftyTwoWeekHigh.toFixed(2))
-          : undefined;
-      const fiftyTwoWeekLow =
-        typeof meta.fiftyTwoWeekLow === "number"
-          ? Number(meta.fiftyTwoWeekLow.toFixed(2))
-          : undefined;
-      const volume =
-        typeof meta.regularMarketVolume === "number"
-          ? meta.regularMarketVolume
-          : undefined;
-
-      return {
-        symbol: symbol.toUpperCase(),
-        currency: meta.currency || expectedCur,
-        previousClose: meta.chartPreviousClose || points[0].price,
-        currentPrice: meta.regularMarketPrice || points[points.length - 1].price,
-        dayHigh,
-        dayLow,
-        fiftyTwoWeekHigh,
-        fiftyTwoWeekLow,
-        volume,
-        points,
-        timeframe: range,
-      };
-    } catch {
-      continue;
+      const dateStr = date.toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+        year: range === "1Y" || range === "5Y" || range === "ALL" ? "numeric" : undefined,
+        timeZone: "America/New_York",
+      });
+      points.push({
+        timestamp: timestamps[i],
+        dateStr,
+        timeStr,
+        price: Number(val.toFixed(2)),
+        open: typeof openValues[i] === "number" ? Number(openValues[i]!.toFixed(2)) : undefined,
+        high: typeof highValues[i] === "number" ? Number(highValues[i]!.toFixed(2)) : undefined,
+        low: typeof lowValues[i] === "number" ? Number(lowValues[i]!.toFixed(2)) : undefined,
+        volume: typeof volumeValues[i] === "number" ? volumeValues[i]! : undefined,
+      });
     }
   }
 
-  return null;
+  if (points.length === 0) return null;
+
+  const dayHigh =
+    typeof meta.regularMarketDayHigh === "number"
+      ? Number(meta.regularMarketDayHigh.toFixed(2))
+      : undefined;
+  const dayLow =
+    typeof meta.regularMarketDayLow === "number"
+      ? Number(meta.regularMarketDayLow.toFixed(2))
+      : undefined;
+  const fiftyTwoWeekHigh =
+    typeof meta.fiftyTwoWeekHigh === "number"
+      ? Number(meta.fiftyTwoWeekHigh.toFixed(2))
+      : undefined;
+  const fiftyTwoWeekLow =
+    typeof meta.fiftyTwoWeekLow === "number"
+      ? Number(meta.fiftyTwoWeekLow.toFixed(2))
+      : undefined;
+  const volume =
+    typeof meta.regularMarketVolume === "number"
+      ? meta.regularMarketVolume
+      : undefined;
+
+  return {
+    symbol: symbol.toUpperCase(),
+    currency: meta.currency || expectedCur,
+    previousClose: meta.chartPreviousClose || points[0].price,
+    currentPrice: meta.regularMarketPrice || points[points.length - 1].price,
+    dayHigh,
+    dayLow,
+    fiftyTwoWeekHigh,
+    fiftyTwoWeekLow,
+    volume,
+    points,
+    timeframe: range,
+  };
+}
+
+const etDate = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" });
+
+/** The trading day a Yahoo timestamp falls on, as YYYY-MM-DD. */
+export const tradingDay = (timestamp: number) => etDate.format(timestamp * 1000);
+
+const dailyCache = new Map<string, { at: number; closes: Promise<DailyClose[]> }>();
+const DAILY_CACHE_MS = 60_000;
+
+/** Daily closes by Yahoo symbol (so `RY.TO`, not `RY`). The last one is today's latest price while the market is open. */
+export function fetchDailyCloses(yahooSymbol: string, range: "2y" | "10y"): Promise<DailyClose[]> {
+  const key = `${yahooSymbol}:${range}`;
+  const cached = dailyCache.get(key);
+  if (cached && Date.now() - cached.at < DAILY_CACHE_MS) return cached.closes;
+
+  const closes = fetchChart(`/v8/finance/chart/${encodeURIComponent(yahooSymbol)}?range=${range}&interval=1d`, 8000).then((result) => {
+    const timestamps: number[] = result?.timestamp ?? [];
+    const values: (number | null)[] = result?.indicators?.quote?.[0]?.close ?? [];
+    const byDay = new Map<string, number>();
+    timestamps.forEach((timestamp, i) => {
+      const close = values[i];
+      if (typeof close === "number" && close > 0) byDay.set(tradingDay(timestamp), close);
+    });
+    // A failed download must not be remembered as "no history"
+    if (byDay.size === 0) dailyCache.delete(key);
+    return [...byDay].map(([date, close]) => ({ date, close }));
+  });
+  dailyCache.set(key, { at: Date.now(), closes });
+  return closes;
 }

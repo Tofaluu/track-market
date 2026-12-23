@@ -1,0 +1,30 @@
+import { expect, it } from "vitest";
+import { explainMove } from "./explainMove";
+
+const chips = { market: { symbol: "SPY", name: "The US market" }, sector: { symbol: "SMH", name: "Chip stocks" } };
+const say = (market: number, sector: number, own: number, usual = 0.01) =>
+  explainMove({ total: market + sector + own, market, sector, own, usual }, "NVIDIA", chips, "today");
+
+it("names the biggest part of the move", () => {
+  expect(say(-0.03, -0.004, 0.002).headline).toBe("Down 3.2% today, mostly the US market.");
+  expect(say(0.002, 0.03, 0.001).headline).toBe("Up 3.3% today, mostly chip stocks doing better than the market.");
+  expect(say(0.001, 0, 0.05).headline).toBe("Up 5.1% today, mostly NVIDIA itself.");
+});
+
+it("doesn't pick a cause when two parts are about the same", () => {
+  expect(say(-0.011, -0.01, 0).headline).toBe("Down 2.1% today, with no single cause.");
+});
+
+it("never blames a part that pushed the other way", () => {
+  expect(say(-0.05, 0.01, 0.06).headline).toBe("Up 2.0% today, mostly NVIDIA itself.");
+});
+
+it("has no cause for a price that didn't move", () => {
+  expect(say(0.01, -0.01, 0).headline).toBe("Flat today.");
+});
+
+it("points to the news only when the company's own part is far outside its normal range", () => {
+  expect(say(0, 0, 0.015).detail).toContain("within its normal range");
+  expect(say(0, 0, 0.025).detail).toContain("bigger than usual");
+  expect(say(0, 0, -0.04).detail).toContain("look for company news");
+});

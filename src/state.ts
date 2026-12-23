@@ -3,6 +3,7 @@ import { computed, signal, effect } from "@preact/signals";
 import { MAX_STOCKS } from "./constants";
 import type { Stock } from "./stocks";
 import { stockRecords, getStockExpectedCurrency } from "./stocks";
+import { isMarketOpen } from "./marketHours";
 import { UndoManager, type Command } from "./undo";
 import { GLOBAL_TICKER_DIRECTORY, createStockFromTicker } from "./tickerDatabase";
 import {
@@ -22,25 +23,6 @@ import { supabase } from "./services/supabase";
 export type ViewMode = "chart" | "ai";
 export type Timeframe = "1D" | "1Y" | "5Y" | "ALL";
 export type ChartMetric = "price" | "mcap";
-
-/**
- * Checks if North American equity markets (NYSE, NASDAQ, TSX) are currently open.
- * Regular hours: Mon–Fri 9:30 AM – 4:00 PM Eastern Time.
- */
-export function isMarketOpen(): boolean {
-  try {
-    const etString = new Date().toLocaleString("en-US", {
-      timeZone: "America/New_York",
-    });
-    const etDate = new Date(etString);
-    const day = etDate.getDay(); // 0 = Sun, 6 = Sat
-    if (day === 0 || day === 6) return false;
-    const minutes = etDate.getHours() * 60 + etDate.getMinutes();
-    return minutes >= 570 && minutes < 960; // 9:30 AM to 4:00 PM ET
-  } catch {
-    return false;
-  }
-}
 
 const STORAGE_KEY = "marketpulse_watchlist_v3";
 
