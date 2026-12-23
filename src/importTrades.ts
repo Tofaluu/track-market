@@ -102,7 +102,7 @@ function transferSide(action: string, quantity: number): Trade["trade_type"] {
 
 const GRANT = /\b(stock plan activity|restricted stock|rsus?|vest(ed|ing)?|(stock|share) (award|grant))\b/i;
 /** Lines that mention shares without moving any */
-const NOT_SHARES = /\b(divid|interest|split|tax|fee|adr|credit|lending|lent|option|assigned|exercis|deposit|withdraw|cash|margin)/i;
+const NOT_SHARES = /^(spl|spr|cdiv|mdiv|slip|dtax|afee)$|\b(divid|interest|split|tax|fee|adr|credit|lending|lent|option|assigned|exercis|deposit|withdraw|cash|margin)/i;
 
 /** Whichever word comes first decides, so a sale of "HUBBELL INC CLASS B" stays a sale. */
 function sideOf(action: string): Trade["trade_type"] | null {
@@ -167,7 +167,7 @@ export function readTrades(text: string, readsDayFirst = false): { rows: ImportR
     const trade_type = isTransfer || isGrant ? transferSide(actions.join(" "), number("quantity")) : actionColumns.length === 0 ? (number("quantity") < 0 ? "SELL" : "BUY") : (actionColumns.map((i) => sideOf(row[i] ?? "")).find((side) => side !== null) ?? null);
     const date = dateIn(cell("date"), dayFirst);
     const symbol = cell("symbol").toUpperCase().replace(/^(TSX|TSE|NYSE|NASDAQ):/, "").replace(/^\./, "").replace(/[ /]/, ".").replace(/^DLR[.-]U(\.TO)?$/, "DLR.U");
-    if (!trade_type && date && quantity > 0 && /^[A-Z][A-Z0-9.-]{0,9}$/.test(symbol) && !NOT_SHARES.test(actions.join(" ")) && actions.some(Boolean)) {
+    if (!trade_type && date && quantity > 0 && /^[A-Z][A-Z0-9.-]{0,9}$/.test(symbol) && !actions.some((action) => NOT_SHARES.test(action)) && actions.some(Boolean)) {
       unread.push(`${quantity} ${symbol} on ${date} (“${actions.find(Boolean)}” isn’t something TrackMarket can read)`);
       return [];
     }
@@ -344,6 +344,8 @@ export async function buildTrades(rows: ImportRow[], now = new Date()): Promise<
         const isOld = row.date < oldest;
         const close = closeOn(histories.get(symbol)!, isOld ? oldest : row.date);
         if (row.date > today || !close) {
+          // Another company can have taken over the letters of one that failed
+          if (row.date <= today) unpriced.add(row.symbol);
           skipped.add(`${row.symbol} on ${row.date} (${row.date > today ? "in the future" : "no price that day"})`);
           continue;
         }

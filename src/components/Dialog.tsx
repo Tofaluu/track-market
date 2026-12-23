@@ -67,7 +67,7 @@ export function Dialog({ onClose, labelledBy, width = "max-w-md", children }: Di
         role="dialog"
         aria-modal="true"
         aria-labelledby={labelledBy}
-        class={`dialog-panel w-full ${width} overflow-hidden rounded-xl border border-line-strong bg-surface shadow-[0_24px_64px_-16px_rgb(0_0_0_/_0.7)]`}
+        class={`dialog-panel max-h-[calc(100dvh-2rem)] w-full ${width} overflow-y-auto overscroll-contain rounded-xl border border-line-strong bg-surface shadow-[0_24px_64px_-16px_rgb(0_0_0_/_0.7)]`}
         onClick={(event) => event.stopPropagation()}
       >
         {children}
@@ -85,7 +85,7 @@ type DialogHeaderProps = {
 
 export function DialogHeader({ id, title, description, onClose }: DialogHeaderProps) {
   return (
-    <div class="flex items-start justify-between gap-4 border-b border-line px-5 py-4">
+    <div class="sticky top-0 z-10 flex items-start justify-between gap-4 border-b border-line bg-surface px-5 py-4">
       <div class="min-w-0">
         <h2 id={id} class="text-base font-semibold text-ink">
           {title}

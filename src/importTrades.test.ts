@@ -270,7 +270,7 @@ it("reads the action from a description when there's no column for it", () => {
 });
 
 it("keeps shares an employer gave, and names the lines it can't read", () => {
-  const { rows, unread } = readTrades("Date,Action,Symbol,Description,Quantity,Price\n03/20/2025,Stock Plan Activity,NVDA,NVIDIA,30,\n03/21/2025,Mandatory Reorg Exc,ACME,ACME,12,\n03/24/2025,Qualified Dividend,KO,COCA COLA,3,\n03/25/2025,Journaled Shares,KO,COCA COLA,-3,");
+  const { rows, unread } = readTrades("Date,Action,Symbol,Description,Quantity,Price\n03/20/2025,Stock Plan Activity,NVDA,NVIDIA,30,\n03/21/2025,Mandatory Reorg Exc,ACME,ACME,12,\n03/24/2025,Qualified Dividend,KO,COCA COLA,3,\n03/24/2025,SPL,NVDA,NVIDIA,90,\n03/25/2025,Journaled Shares,KO,COCA COLA,-3,");
   expect(rows).toEqual([
     { date: "2025-03-20", symbol: "NVDA", trade_type: "BUY", quantity: 30, isGrant: true },
     { date: "2025-03-25", symbol: "KO", trade_type: "SELL", quantity: 3, isTransfer: true },

@@ -367,6 +367,8 @@ class StockStore {
     this.isAccountLoading.value = true;
     if (showsLocal) return this.loadGuest();
     this.sampleFailed.value = false;
+    // Reading before the last change is saved would bring back the portfolio without it
+    await this.saving;
     await this.loadAccountTrades();
     this.isAccountLoading.value = false;
     void this.listHoldings();
@@ -482,12 +484,15 @@ class StockStore {
 
   /** Counts the saves, so a stale tab can't overwrite a newer portfolio. 0 is one that was never saved. */
   private accountVersion = 0;
+  /** Goes up when a save is refused, so ones made from the same old portfolio are dropped with it */
+  private accountReloads = 0;
   private saving = Promise.resolve();
   private saveAccount() {
     const id = this.user.value!.id;
     const data = this.guestAccount();
+    const reloads = this.accountReloads;
     this.saving = this.saving.then(async () => {
-      if (this.user.value?.id !== id) return;
+      if (this.user.value?.id !== id || reloads !== this.accountReloads) return;
       const version = this.accountVersion + 1;
       const table = supabase.from("portfolios");
       const { data: saved, error } = await (version === 1
@@ -499,6 +504,7 @@ class StockStore {
         this.accountVersion = version;
         return;
       }
+      this.accountReloads++;
       if (this.ownsAccount.value) await this.loadAccountTrades();
       this.showToast("Your portfolio changed on another device, so this is the latest one. Make that change again.");
     });

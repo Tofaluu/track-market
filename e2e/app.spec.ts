@@ -350,3 +350,11 @@ test("opening a link leaves the watchlist alone until asked", async ({ page }) =
   await page.getByRole("button", { name: "Add to watchlist" }).click();
   await expect(list.getByRole("button", { name: /^BA/ })).toBeVisible();
 });
+
+test("a dialog taller than the screen scrolls to its buttons", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 553 });
+  await openApp(page, "/#/NVDA");
+  await page.getByRole("button", { name: "Trade", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: /^Buy \d/ }).click();
+  await expect(page.getByText(/^Bought/)).toBeVisible();
+});

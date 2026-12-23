@@ -124,3 +124,20 @@ test("a change made on another device isn't overwritten", async ({ page }) => {
   await expect(page.getByRole("row", { name: /RY/ })).toContainText("7 shares");
   expect(db.portfolio.version).toBe(4);
 });
+
+test("an undo made before the refusal arrives doesn't overwrite the newer portfolio either", async ({ page }) => {
+  const db = await signIn(page, { hasPortfolios: true });
+  await expect(page.getByRole("row", { name: /RY/ })).toContainText("20 shares");
+  db.portfolio = { data: { trades: [{ ...db.transactions[0], quantity: 7, price: 150 }] }, version: 4 };
+  // Slow enough to change something else before the first answer
+  await page.route("http://localhost:1/**/portfolios**", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await route.fallback();
+  });
+  await page.getByRole("button", { name: "Trades", exact: true }).click();
+  await page.getByRole("button", { name: "Remove this RY trade" }).click();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(page.getByText("changed on another device")).toBeVisible();
+  await page.waitForTimeout(1500);
+  expect(db.portfolio).toMatchObject({ version: 4, data: { trades: [{ quantity: 7 }] } });
+});

@@ -35,3 +35,10 @@ it("names the two that pushed hardest when no one cause did most of it", () => {
   const parts = { ...NO_PARTS, market: -255, sector: -330, own: 315, currency: -130 };
   expect(explainPortfolio(parts, 100_000, "today", (amount) => `$${amount}`).headline).toBe("Down $400 (0.4%) today, mostly your sectors and the market.");
 });
+
+it("names the loudest day inside a quiet stretch", () => {
+  const day = (date: string, own: number) => ({ total: own, market: 0, sector: 0, own, usual: 0.01, follows: 1, marketMove: 0, sectorMove: 0, date, from: date });
+  const benchmarks = { market: { symbol: "SPY", name: "The US market" } };
+  const { detail } = explainMove({ ...day("", 0.01), usual: 0.02 }, "Shopify", benchmarks, "over the past month", undefined, [day("2024-08-02", -0.04), day("2024-08-05", 0.06), day("2024-08-06", -0.01)]);
+  expect(detail).toBe("Shopify’s own part is within its normal range overall. Its most unusual day was Aug\u00a05, 2024: +6.0% on its own.");
+});

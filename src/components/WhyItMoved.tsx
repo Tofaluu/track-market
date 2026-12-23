@@ -22,7 +22,7 @@ function read({ days, company, benchmarks, when }: Move) {
   // Added up over years, one part can come to −293%. Multiplied, each one stays a change that could happen.
   const factors = days.length > LONG ? factorsOf(days) : null;
   const sizes = factors ? { market: Math.log(factors.market), sector: Math.log(factors.sector), own: Math.log(factors.own) } : split;
-  return { split, factors, sizes, ...explainMove(split, company, benchmarks, when, sizes) };
+  return { split, factors, sizes, ...explainMove(split, company, benchmarks, when, sizes, days) };
 }
 
 type HeadlineProps = {

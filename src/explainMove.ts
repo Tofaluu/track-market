@@ -1,5 +1,5 @@
 // Puts a split move into a sentence or two.
-import type { Split, Stretch } from "./attribution";
+import type { DaySplit, Split, Stretch } from "./attribution";
 import type { Benchmarks } from "./benchmarks";
 import { possessive } from "./format";
 import { totalOf, type MoneyParts } from "./portfolioMove";
@@ -23,8 +23,18 @@ export function mainCause<T extends { size: number }>(parts: T[], direction: num
   return first.push > 0 && first.push >= total / 2 && first.push >= 1.3 * Math.max(0, second.push) ? first.part : null;
 }
 
+const dayName = (date: string) =>
+  new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: date.slice(0, 4) === String(new Date().getFullYear()) ? undefined : "numeric", timeZone: "UTC" }).replace(" ", "\u00a0");
+
+/** The two causes that pushed hardest the same way, when they did most of it between them. */
+export function mainPair(parts: { size: number; text: string }[], direction: number): string | null {
+  const pushes = parts.map(({ size, text }) => ({ push: size * direction, text })).filter(({ push }) => push > 0).sort((a, b) => b.push - a.push);
+  const [first, second] = pushes;
+  return second && first.push + second.push >= 0.75 * pushes.reduce((sum, { push }) => sum + push, 0) ? `mostly ${first.text} and ${second.text}` : null;
+}
+
 /** `when` finishes "Down 3.2%", as in "today" or "over the past month". */
-export function explainMove(split: Explained, company: string, benchmarks: Benchmarks, when: string, sizes: Pick<Split, "market" | "sector" | "own"> = split): Said & { detail: string } {
+export function explainMove(split: Explained, company: string, benchmarks: Benchmarks, when: string, sizes: Pick<Split, "market" | "sector" | "own"> = split, days: DaySplit[] = []): Said & { detail: string } {
   const percent = Math.abs(split.total * 100).toFixed(1);
   const headline = percent === "0.0" ? `Flat ${when}` : `${split.total > 0 ? "Up" : "Down"} ${percent}% ${when}`;
 
@@ -42,8 +52,12 @@ export function explainMove(split: Explained, company: string, benchmarks: Bench
 
   const strays = Math.abs(split.own) / (split.usual || Infinity);
   const ownPart = `${possessive(company)} own part`;
-  const detail =
-    strays >= 3
+  // A quiet month can have one loud day in it
+  const loudest = days.length > 1 ? days.reduce((found, day) => (Math.abs(day.own) / day.usual > Math.abs(found.own) / found.usual ? day : found)) : null;
+  const loud = loudest && Math.abs(loudest.own) >= 3 * loudest.usual ? loudest : null;
+  const detail = loud
+    ? `${ownPart} is ${strays >= 3 ? "far bigger than usual" : strays >= 2 ? "bigger than usual" : "within its normal range overall"}. Its most unusual day was ${dayName(loud.date)}: ${formatPart(loud.own)} on its own.`
+    : strays >= 3
       ? `${ownPart} is far bigger than usual, so look for company news.`
       : strays >= 2
         ? `${ownPart} is bigger than usual.`
@@ -76,18 +90,16 @@ export function explainPortfolio(parts: MoneyParts, before: number, when: string
     Math.sign(total),
   );
   // Without one cause, the two that pushed hardest the same way say more than nothing
-  const pushes = [
-    { push: parts.market, text: "the market" },
-    { push: parts.sector, text: "your sectors" },
-    { push: parts.own, text: "your companies" },
-    { push: parts.currency, text: currency },
-  ]
-    .map(({ push, text }) => ({ push: push * Math.sign(total), text }))
-    .filter(({ push }) => push > 0)
-    .sort((a, b) => b.push - a.push);
-  const [first, second] = pushes;
-  const isPair = second && first.push + second.push >= 0.75 * pushes.reduce((sum, { push }) => sum + push, 0);
+  const pair = mainPair(
+    [
+      { size: parts.market, text: "the market" },
+      { size: parts.sector, text: "your sectors" },
+      { size: parts.own, text: "your companies" },
+      { size: parts.currency, text: currency },
+    ],
+    Math.sign(total),
+  );
   const percent = Math.abs((total / before) * 100).toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
   const moved = `${total > 0 ? "Up" : "Down"} ${money(Math.abs(total))} (${percent}%) ${when}`;
-  return { headline: main ? `${moved}, ${main.text}.` : contrast ? `${moved}. ${contrast}` : isPair ? `${moved}, mostly ${first.text} and ${second.text}.` : `${moved}, with no single cause.`, cause: main?.cause };
+  return { headline: main ? `${moved}, ${main.text}.` : contrast ? `${moved}. ${contrast}` : `${moved}, ${pair ?? "with no single cause"}.`, cause: main?.cause };
 }

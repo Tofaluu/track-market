@@ -1,7 +1,7 @@
 // A portfolio's explanation small enough to live in a link: percentages only, no amounts and no stock names.
 // trackmarket.dev/#/shared/<first day>/<last day>/<market>/<sector>/<own>/<currency>/<timing>/<too early to split>/<against the fund>/<chance>/<fund>/<CAD or USD>[/line/<lowest>/<highest>/<points>][/sample]
 // The parts are in ten-thousandths of a percent, so they still add up once rounded, and an x stands for something that wasn't worked out.
-import { formatPart, mainCause, type Said } from "./explainMove";
+import { formatPart, mainCause, mainPair, type Said } from "./explainMove";
 import { NO_PARTS, totalOf, type MoneyParts } from "./portfolioMove";
 import type { Currency } from "./stocks";
 
@@ -70,5 +70,14 @@ export function explainShared({ parts, currency }: SharedMove, when: string): Sa
     ],
     Math.sign(total),
   );
-  return { headline: `${total > 0 ? "Up" : "Down"} ${formatPart(Math.abs(total)).slice(1)} ${when}, ${main?.text ?? "with no single cause"}.`, cause: main?.cause };
+  const pair = mainPair(
+    [
+      { size: parts.market, text: "the market" },
+      { size: parts.sector, text: "its sectors" },
+      { size: parts.own, text: "its companies" },
+      { size: parts.currency, text: `the ${currency === "CAD" ? "US" : "Canadian"} dollar` },
+    ],
+    Math.sign(total),
+  );
+  return { headline: `${total > 0 ? "Up" : "Down"} ${formatPart(Math.abs(total)).slice(1)} ${when}, ${main?.text ?? pair ?? "with no single cause"}.`, cause: main?.cause };
 }

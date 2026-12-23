@@ -1,5 +1,4 @@
 // The home screen: what the portfolio did, and why.
-import { useState } from "preact/hooks";
 import { signal } from "@preact/signals";
 import { explainPortfolio, formatPart } from "../explainMove";
 import { companyName, formatMoney } from "../format";
@@ -33,6 +32,7 @@ const PERIODS: { id: Period; name: string }[] = [
 const MONTH_DAYS = 21;
 /** Kept here so it outlasts the loading screen after a trade or a change of currency */
 const chosenPeriod = signal<Period | null>(null);
+const chosenDetail = signal<(typeof DETAILS)[number]["id"]>("holdings");
 /** A stretch dragged out on the chart, from the close it starts at to the one it ends on. Takes over from the period. */
 /** `start` is the first day of the portfolio it was picked on, since it means nothing on another */
 const chosenRange = signal<{ from: string; to: string; start: string } | null>(null);
@@ -131,7 +131,7 @@ export function focusSearch() {
 
 function Portfolio({ moves }: { moves: PortfolioMoves }) {
   const period = chosenPeriod.value ?? "all";
-  const [detail, setDetail] = useState<(typeof DETAILS)[number]["id"]>("holdings");
+  const detail = chosenDetail.value;
   const { dates, values, deposits, yardstick, yardstickName, holdings } = moves;
 
   const last = dates.length - 1;
@@ -374,7 +374,7 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
       </RandomPickers>
       <div class={`${segmented} mt-10 w-fit max-sm:w-full`} role="group" aria-label="Details">
         {DETAILS.filter(({ id }) => id !== "exposure" || hasExposure(holdings)).map(({ id, name }) => (
-          <button key={id} type="button" aria-pressed={detail === id} onClick={() => setDetail(id)} class={`${segment(detail === id)} h-7 max-sm:flex-1`}>
+          <button key={id} type="button" aria-pressed={detail === id} onClick={() => (chosenDetail.value = id)} class={`${segment(detail === id)} h-7 max-sm:flex-1`}>
             {name}
           </button>
         ))}
@@ -409,6 +409,8 @@ type HoldingRow = { stock: PortfolioMoves["holdings"][number]["stock"]; parts: R
 function Holdings({ rows, accountValue, otherCurrency }: { rows: HoldingRow[]; accountValue: number; otherCurrency: string }) {
   const quantities = new Map(store.positions.value.map((position) => [position.symbol, position.quantity]));
   const cell = "py-2.5 pl-4 text-right tabular-nums";
+  // Counted in the other currency, the same sale would have left a different amount
+  const changedMoney = store.trades.value.some((trade) => trade.trade_type === "SELL" && rows.some(({ stock }) => stock.symbol === trade.symbol && stock.currency !== store.currency.value));
   const hasCurrency = rows.some((row) => Math.abs(row.parts.currency) >= 0.5);
   const amount = (value: number) => <span class={Math.abs(value) < 0.5 ? "text-ink-subtle" : value > 0 ? "text-up" : "text-down"}>{Math.abs(value) < 0.5 ? "—" : signed(value)}</span>;
   return (
@@ -454,7 +456,10 @@ function Holdings({ rows, accountValue, otherCurrency }: { rows: HoldingRow[]; a
             </tr>
           ))}
           <tr>
-            <th scope="row" class="py-2.5 text-left font-normal text-ink-muted">Cash</th>
+            <th scope="row" class="py-2.5 text-left font-normal text-ink-muted">
+              Cash
+              {changedMoney && <span class="block text-xs text-ink-subtle">Sales were changed to {store.currency.value} on the day</span>}
+            </th>
             <td class={`${cell} text-ink`}>{formatMoney(store.cash.value)}</td>
             <td colSpan={5} />
           </tr>
