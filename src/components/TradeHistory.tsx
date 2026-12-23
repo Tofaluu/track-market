@@ -1,9 +1,9 @@
 // Every trade, and what the stock has done since.
 import { useState } from "preact/hooks";
-import { addUp } from "../attribution";
 import { formatPart } from "../explainMove";
 import { companyName, formatMoney, formatPrice } from "../format";
 import { dayOfTrade, inOrder, type Trade } from "../ledger";
+import { totalOf } from "../portfolioMove";
 import type { HoldingMoves, PortfolioMoves } from "../portfolio";
 import { store } from "../state";
 import { dayLabel } from "./PortfolioChart";
@@ -15,16 +15,13 @@ export const shareCount = (shares: number) => shares.toLocaleString("en-US", { m
 /** What a share from a trade is worth now, with the dividends it has paid since. */
 const worthNow = (trade: Trade, { latestPrice, dividends }: HoldingMoves) => dividends.reduce((sum, paid) => (paid.date > dayOfTrade(trade) ? sum + paid.amount : sum), latestPrice);
 
-/** How the price changed since a trade, and how much of that was the company itself. */
-function since(trade: Trade, holding: HoldingMoves): { total: number; own: number | null } | null {
-  const { closes, days, isBroadFund } = holding;
-  const day = dayOfTrade(trade);
-  if (closes[closes.length - 1].date <= day) return null;
-  const total = worthNow(trade, holding) / trade.price - 1;
-  const after = days.filter((move) => move.date > day);
-  const isCovered = !isBroadFund && after.length > 0 && after[0].from <= day && Number.isFinite(after[0].usual);
-  return { total, own: isCovered ? addUp(after).own : null };
+/** What the shares in a trade have made since, and how much of that was the company itself. */
+function since(trade: Trade, holding: HoldingMoves): { total: number; own: number } | null {
+  if (holding.closes[holding.closes.length - 1].date <= dayOfTrade(trade)) return null;
+  const parts = holding.sinceTrade(trade);
+  return { total: totalOf(parts), own: parts.own };
 }
+const signed = (amount: number) => `${amount >= 0 ? "+" : "−"}${formatMoney(Math.abs(amount))}`;
 
 export function TradeHistory({ holdings }: { holdings: PortfolioMoves["holdings"] }) {
   const [showsAll, setShowsAll] = useState(false);
@@ -35,7 +32,7 @@ export function TradeHistory({ holdings }: { holdings: PortfolioMoves["holdings"
   const missed = sales.reduce((sum, trade) => sum + trade.quantity * (worthNow(trade, bySymbol.get(trade.symbol)!) - trade.price), 0);
   const tint = (part: number) => (part >= 0 ? "text-up" : "text-down");
   return (
-    <section aria-labelledby="trades-heading" class="mt-8 text-sm">
+    <section aria-labelledby="trades-heading" class="mt-4 text-sm">
       <h3 id="trades-heading" class="font-semibold text-ink">
         Trades, and what happened next
       </h3>
@@ -65,9 +62,12 @@ export function TradeHistory({ holdings }: { holdings: PortfolioMoves["holdings"
               {next && (
                 <p class="shrink-0 text-right text-xs tabular-nums text-ink-subtle">
                   <span class="block">
-                    <span class={`text-sm font-medium ${tint(next.total)}`}>{formatPart(next.total)}</span> since
+                    <span class={`text-sm font-medium ${tint(next.total)}`}>{signed(next.total)}</span> since
                   </span>
-                  {next.own !== null && <span class="block">{formatPart(next.own)} on its own</span>}
+                  <span class="block">
+                    {formatPart(next.total / (trade.price * trade.quantity))}
+                    {Math.abs(next.own) >= 0.5 && `, ${signed(next.own)} on its own`}
+                  </span>
                 </p>
               )}
               {!store.inAccount.value && (

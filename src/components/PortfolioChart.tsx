@@ -6,6 +6,8 @@ type PortfolioChartProps = {
   values: number[];
   yardstick: number[];
   yardstickName: string;
+  /** Money put in on each day */
+  deposits: number[];
   money: (amount: number) => string;
   /** The stretch being explained, as places in `dates` */
   range: { from: number; to: number } | null;
@@ -19,7 +21,7 @@ const PADDING = { top: 12, right: 64, bottom: 24, left: 2 };
 export const dayLabel = (date: string, withYear = date.slice(0, 4) !== String(new Date().getFullYear())) =>
   new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: withYear ? "numeric" : undefined, timeZone: "UTC" });
 
-export function PortfolioChart({ dates, values, yardstick, yardstickName, money, range, onRange }: PortfolioChartProps) {
+export function PortfolioChart({ dates, values, yardstick, yardstickName, deposits, money, range, onRange }: PortfolioChartProps) {
   const boxRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(640);
   const [hovered, setHovered] = useState<number | null>(null);
@@ -76,6 +78,12 @@ export function PortfolioChart({ dates, values, yardstick, yardstickName, money,
             Same money in {yardstickName} <strong class="font-medium tabular-nums text-ink">{money(yardstick[shown])}</strong>
           </span>
         )}
+        {deposits.some((amount, i) => i > 0 && amount > 0) && (
+          <span class="flex items-center gap-2">
+            <svg class="h-2 w-2" aria-hidden="true"><path d="M4 0 8 8H0Z" class="fill-ink-subtle" /></svg>
+            Money added {hovered !== null && shown > 0 && deposits[shown] > 0 && <strong class="font-medium tabular-nums text-ink">{money(deposits[shown])}</strong>}
+          </span>
+        )}
       </figcaption>
       <div
         ref={boxRef}
@@ -122,6 +130,7 @@ export function PortfolioChart({ dates, values, yardstick, yardstickName, money,
           })}
           {yardstick.length > 0 && <path d={path(yardstick)} fill="none" class="stroke-ink-muted" stroke-width="1.25" stroke-dasharray="3 4" />}
           <path d={path(values)} fill="none" class="stroke-ink" stroke-width="1.75" stroke-linejoin="round" />
+          {deposits.map((amount, i) => i > 0 && amount > 0 && <path key={i} d={`M${x(i)},${PADDING.top + plotHeight - 7}l3.5,7h-7Z`} class="fill-ink-subtle" />)}
           {hovered !== null && (
             <g>
               <line x1={x(shown)} x2={x(shown)} y1={PADDING.top} y2={PADDING.top + plotHeight} class="stroke-ink-faint" />

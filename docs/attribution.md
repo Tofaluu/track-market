@@ -92,9 +92,13 @@ It draws 1,000 times. Two companies can leave fewer ways to pick than that, so t
 
 ## Dividends and money put in
 
-The portfolio counts dividends, by Yahoo's ex-dividend dates and before tax. Each stock, its market and its sector are split with their dividends put back in, so a payout isn't mistaken for a bad day. They arrive as cash. A spin-off is treated as if its shares were sold for cash on the day, since Yahoo gives its value but not which company it was. The index fund it's compared with has its own reinvested. An account saved in the database pays no dividends, so it's compared without them.
+The portfolio counts dividends, by Yahoo's ex-dividend dates and before tax. Each stock, its market and its sector are split with their dividends put back in, so a payout isn't mistaken for a bad day. They arrive as cash. A spin-off is treated as if its shares were sold for cash on the day, since Yahoo gives its value but not which company it was. The index fund it's compared with pays its dividends as cash too, so a portfolio holding only that fund comes out level with it. An account saved in the database pays no dividends, so it's compared without them.
 
 An imported file says what was bought, not when money was deposited. The app assumes money went in on the day the cash ran short, and that sales stayed as cash. Percentages are the gain over everything put in.
+
+Fees in the file are added to what a trade cost, and show under "Trade timing and fees". Shares moved in from another broker count from that day, at that day's price, since the file doesn't say what they cost.
+
+If any price can't be loaded, including a sector fund's, nothing is shown. Leaving the fund out would quietly move its part onto the company.
 
 "The same money in VT" is an account that gets the same deposits. Each buy spends the same *share* of its cash as yours did, and each sale sells the same share of what that buy became. Copying the dollar amounts instead breaks once you sell a big winner: the fund never grew that much, so the account would sell shares it doesn't have, and its value goes below zero. Tests check that it can't, and that an account holding only the fund matches it exactly.
 

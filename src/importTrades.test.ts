@@ -58,6 +58,18 @@ describe("readTrades", () => {
     expect(readTrades("Date,Symbol,Action,Quantity\n2025-06-12,VMFXX,Buy,500\n2025-06-12,VTI,Buy,1").rows).toHaveLength(1);
   });
 
+  it("counts fees, shares moved in, and money changed through DLR", () => {
+    const { rows } = readTrades(
+      "Transaction Date,Action,Symbol,Quantity,Price,Commission,SEC Fee,Fees,Currency\n" +
+        "2025-06-12,Buy,DLR.TO,1000,13.7,-4.95,0,-3.5,CAD\n2025-06-16,Sell,DLR.U.TO,1000,10.1,0,0,0,USD\n2025-06-17,Transfer (incoming),VTI,12,0,0,0,0,USD",
+    );
+    expect(rows).toMatchObject([
+      { symbol: "DLR.TO", trade_type: "BUY", fee: 8.45, currency: "CAD" },
+      { symbol: "DLR.TO", trade_type: "SELL", price: 10.1, currency: "USD" },
+      { symbol: "VTI", trade_type: "BUY", quantity: 12, isTransfer: true },
+    ]);
+  });
+
   it("leaves out both halves of a short sale", () => {
     const file = readTrades("Date,Symbol,Action,Quantity\n2025-06-12,AAPL,Sell Short,5\n2025-06-20,AAPL,Buy to Cover,5\n2025-06-20,SH,YOU BOUGHT PROSHARES SHORT S&P500,3");
     expect(file.rows).toMatchObject([{ symbol: "SH", trade_type: "BUY" }]);

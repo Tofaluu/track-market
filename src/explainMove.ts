@@ -16,10 +16,11 @@ export const formatPart = (part: number) => `${part >= 0 ? "+" : "−"}${Math.ab
 /** Names are written to start a row; mid-sentence only proper nouns keep their capital. */
 export const midSentence = (name: string) => (/^The |^(?!Canadian).* (stocks|miners)$/.test(name) ? name[0].toLowerCase() + name.slice(1) : name);
 
-/** The part that did most to push a move its way, or null when two did about as much. */
+/** The part behind at least half of a move, or null when there isn't one or another did about as much. */
 export function mainCause<T extends { size: number }>(parts: T[], direction: number): T | null {
   const [first, second] = parts.map((part) => ({ part, push: part.size * direction })).sort((a, b) => b.push - a.push);
-  return first.push > 0 && first.push >= 1.3 * Math.max(0, second.push) ? first.part : null;
+  const total = parts.reduce((sum, part) => sum + part.size, 0) * direction;
+  return first.push > 0 && first.push >= total / 2 && first.push >= 1.3 * Math.max(0, second.push) ? first.part : null;
 }
 
 /** `when` finishes "Down 3.2%", as in "today" or "over the past month". */

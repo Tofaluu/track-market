@@ -200,12 +200,15 @@ export function fetchDailyHistory(yahooSymbol: string, range: "2y" | "10y"): Pro
       ratio: split.numerator / split.denominator,
       isReal: isRealSplit(split.numerator, split.denominator),
     }));
-    const only = (isReal: boolean) => changes.filter((change) => change.isReal === isReal).map(({ date, ratio }) => ({ date, ratio }));
+    const only = (isReal: boolean) => changes.filter((change) => change.isReal === isReal && (isReal || change.ratio > 1)).map(({ date, ratio }) => ({ date, ratio }));
+    // Canadian funds pay some dividends in new units and merge them away at once, which Yahoo writes as a 994:1000 split
+    const merged = changes.filter((change) => !change.isReal && change.ratio < 1);
+    const unmerged = (date: string, amount: number) => merged.reduce((sum, { date: on, ratio }) => (on > date ? sum * ratio : sum), amount);
     const dividends = Object.values<any>(result?.events?.dividends ?? {})
-      .map((paid) => ({ date: dayOf(paid.date), amount: Number(paid.amount) }))
+      .map((paid) => ({ date: dayOf(paid.date), amount: unmerged(dayOf(paid.date), Number(paid.amount)) }))
       .filter((paid) => paid.amount > 0)
       .sort((a, b) => a.date.localeCompare(b.date));
-    return { closes: [...byDay].map(([date, close]) => ({ date, close })), splits: only(true), spinOffs: only(false), dividends };
+    return { closes: [...byDay].map(([date, close]) => ({ date, close: unmerged(date, close) })), splits: only(true), spinOffs: only(false), dividends };
   });
   dailyCache.set(key, { at: Date.now(), history });
   return history;

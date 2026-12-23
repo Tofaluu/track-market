@@ -1,4 +1,5 @@
 // The home screen: what the portfolio did, and why.
+import { useState } from "preact/hooks";
 import { signal } from "@preact/signals";
 import { explainPortfolio, formatPart } from "../explainMove";
 import { companyName, formatMoney } from "../format";
@@ -8,7 +9,7 @@ import { addParts, judge, MOST_YEARS, totalOf } from "../portfolioMove";
 import { formatYahooSymbol, tradingDay } from "../services/yahooFinance";
 import { store } from "../state";
 import { Breakdown, Headline, type BreakdownRow } from "./Breakdown";
-import { Exposure } from "./Exposure";
+import { Exposure, hasExposure } from "./Exposure";
 import { RandomPickers } from "./RandomPickers";
 import { Headlines } from "./Headlines";
 import { HowItWorks } from "./HowItWorks";
@@ -17,6 +18,11 @@ import { dayLabel, PortfolioChart } from "./PortfolioChart";
 import { shareCount, TradeHistory } from "./TradeHistory";
 import { btn, label, segment, segmented, size } from "./ui";
 
+const DETAILS = [
+  { id: "holdings", name: "Holdings" },
+  { id: "trades", name: "Trades" },
+  { id: "exposure", name: "What it rides on" },
+] as const;
 type Period = "day" | "month" | "all";
 const PERIODS: { id: Period; name: string }[] = [
   { id: "day", name: "Latest day" },
@@ -119,6 +125,7 @@ export function focusSearch() {
 
 function Portfolio({ moves }: { moves: PortfolioMoves }) {
   const period = chosenPeriod.value ?? (store.isSample.value ? "all" : "day");
+  const [detail, setDetail] = useState<(typeof DETAILS)[number]["id"]>("holdings");
   const { dates, values, deposits, yardstick, yardstickName, holdings } = moves;
 
   const last = dates.length - 1;
@@ -158,13 +165,13 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
   const versus = yardstick.length > 0 ? total - (yardstick[endIndex] - putIn - (startIndex < 0 ? start : yardstick[startIndex])) : null;
 
   const otherCurrency = store.currency.value === "CAD" ? "US dollar" : "Canadian dollar";
-  const hasNarrowFund = holdings.some((holding) => !holding.isCompany && !holding.isBroadFund);
+  const hasNarrowFund = holdings.some((holding) => !holding.isCompany && !holding.isBroadFund && !holding.isDollar);
   const breakdown: BreakdownRow[] = [
     { name: "The market", part: parts.market, cause: "market" },
     { name: hasNarrowFund ? "Sectors and other funds" : "Sectors", part: parts.sector, cause: "sector" },
     { name: "The companies themselves", part: parts.own, cause: "company" },
     { name: otherCurrency, part: parts.currency },
-    { name: "Timing of trades", part: parts.timing },
+    { name: "Trade timing and fees", part: parts.timing },
     { name: "Too early to split", part: parts.unknown },
   ];
   // Exchange rates and timing only show when they mattered
@@ -259,7 +266,7 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
         </p>
         {versus !== null && Math.abs(versus) >= 1 && (
           <p class="mt-3 text-sm text-ink-muted">
-            {formatMoney(Math.abs(versus))} {versus > 0 ? "better" : "worse"} than the same money in {yardstickName}, one fund that holds the whole world’s stocks.
+            {Math.abs(versus) < invested * 0.001 ? "Level with" : `${formatMoney(Math.abs(versus))} ${versus > 0 ? "better" : "worse"} than`} the same money in {yardstickName}, one fund that holds the whole world’s stocks.
             {dividends >= 1 && ` Includes ${formatMoney(dividends)} in dividends${spunOff ? " and spin-offs" : ""}.`}
           </p>
         )}
@@ -273,6 +280,7 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
               values={values.slice(chartFrom)}
               yardstick={yardstick.slice(chartFrom)}
               yardstickName={yardstickName}
+              deposits={deposits.slice(chartFrom)}
               money={formatMoney}
               range={isRange ? { from: rangeFrom - chartFrom, to: rangeTo - chartFrom } : null}
               onRange={(picked) => (chosenRange.value = picked && { from: dates[picked.from + chartFrom], to: dates[picked.to + chartFrom] })}
@@ -281,9 +289,10 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
         )}
         {verdict !== null && Math.abs(parts.own) >= 1 && (
           <p class="mt-5 max-w-prose text-sm leading-relaxed text-ink-muted">
-            <strong class="font-semibold text-ink">{isClear ? "Hard to put down to luck." : parts.own < 0 ? "Could just be bad luck." : "Too early to call it skill."}</strong> The
+            <strong class="font-semibold text-ink">{isClear ? "Hard to put down to luck." : verdict.chance < 0.05 ? parts.own < 0 ? "Probably not just bad luck, but not proven." : "Probably more than luck, but not proven." : parts.own < 0 ? "Could just be bad luck." : "Could just be good luck."}</strong> The
             companies you picked {parts.own > 0 ? "added" : "cost you"} {formatMoney(Math.abs(parts.own))} beyond their markets and sectors. Chance alone would move them that far{" "}
             {verdict.chance < 0.01 ? "less than 1%" : `about ${Math.round(verdict.chance * 100)}%`} of the time.
+            {!isClear && verdict.chance < 0.05 && " Anyone who keeps checking sees a number that small sooner or later."}
             {!isClear && ownsCompanies && ` At this pace it would take ${verdict.yearsToTell === null ? `more than ${MOST_YEARS} years` : `about another ${yearsLabel(verdict.yearsToTell)}`} to tell.`}
           </p>
         )}
@@ -320,9 +329,16 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
       )}
 
       <RandomPickers moves={moves} />
-      <Exposure holdings={holdings} />
-      <Holdings rows={rows} accountValue={values[last]} otherCurrency={otherCurrency} />
-      <TradeHistory holdings={holdings} />
+      <div class={`${segmented} mt-10 w-fit max-sm:w-full`} role="group" aria-label="Details">
+        {DETAILS.filter(({ id }) => id !== "exposure" || hasExposure(holdings)).map(({ id, name }) => (
+          <button key={id} type="button" aria-pressed={detail === id} onClick={() => setDetail(id)} class={`${segment(detail === id)} h-7 max-sm:flex-1`}>
+            {name}
+          </button>
+        ))}
+      </div>
+      {detail === "holdings" && <Holdings rows={rows} accountValue={values[last]} otherCurrency={otherCurrency} />}
+      {detail === "exposure" && <Exposure holdings={holdings} />}
+      {detail === "trades" && <TradeHistory holdings={holdings} />}
       {!store.inAccount.value && !store.isSample.value && (
         <div class="mt-6 flex flex-wrap gap-2">
           <button type="button" onClick={() => (store.isImportOpen.value = true)} class={`${btn.secondary} ${size.sm}`}>
@@ -351,8 +367,8 @@ function Holdings({ rows, accountValue, otherCurrency }: { rows: HoldingRow[]; a
   const hasCurrency = rows.some((row) => Math.abs(row.parts.currency) >= 0.5);
   const amount = (value: number) => <span class={Math.abs(value) < 0.5 ? "text-ink-subtle" : value > 0 ? "text-up" : "text-down"}>{Math.abs(value) < 0.5 ? "—" : signed(value)}</span>;
   return (
-    <section aria-labelledby="holdings-heading" class="mt-8">
-      <h3 id="holdings-heading" class="text-sm font-semibold text-ink">
+    <section aria-labelledby="holdings-heading" class="mt-4">
+      <h3 id="holdings-heading" class="sr-only">
         Holdings
       </h3>
       <table class="mt-2 w-full text-sm">

@@ -37,7 +37,10 @@ export type HoldingInput = {
   rates: DailyClose[] | null;
   /** Broad funds move with the market by definition */
   isBroadFund?: boolean;
+  /** A fund that only holds US dollars */
+  isDollar?: boolean;
 };
+type Kind = Pick<HoldingInput, "isBroadFund" | "isDollar">;
 
 export const NO_PARTS: MoneyParts = { market: 0, sector: 0, own: 0, currency: 0, timing: 0, unknown: 0 };
 const PART_KEYS = Object.keys(NO_PARTS) as (keyof MoneyParts)[];
@@ -93,8 +96,9 @@ function stepsOf({ closes, days, dividends = [], rates }: HoldingInput) {
 type Step = ReturnType<typeof stepsOf>["steps"][number];
 
 /** A day's parts as fractions of the price before it, dividends included. */
-const partsOf = (step: Step, isBroadFund = false) => {
-  const none = { market: 0, sector: 0, own: 0, unknown: 0 };
+const partsOf = (step: Step, { isBroadFund, isDollar }: Kind) => {
+  const none = { market: 0, sector: 0, own: 0, currency: 0, unknown: 0 };
+  if (isDollar) return { ...none, currency: step.move };
   if (isBroadFund) return { ...none, market: step.move };
   if (step.isUnknown) return { ...none, unknown: step.move };
   return { ...none, market: step.market, sector: step.sector, own: step.move - step.market - step.sector };
@@ -126,14 +130,14 @@ export function holdingHistory(input: HoldingInput): HoldingDay[] {
     const held = shares;
     const { priceBefore, priceAfter, rateBefore, rateAfter, paid } = step;
     const base = held * priceBefore * rateBefore;
-    const { market, sector, own, unknown } = partsOf(step, isBroadFund);
+    const { market, sector, own, currency, unknown } = partsOf(step, input);
     const timing = settleUpTo(step.date, priceAfter * rateAfter);
     history.push({
       market: base * market,
       sector: base * sector,
       own: base * own,
       unknown: base * unknown,
-      currency: held * (priceAfter + paid) * (rateAfter - rateBefore),
+      currency: base * currency + held * (priceAfter + paid) * (rateAfter - rateBefore),
       timing,
       dividends: held * paid * rateAfter,
       date: step.date,
@@ -189,13 +193,13 @@ export function holdingMove(input: HoldingInput): HoldingMove {
   const values = [openingValue, ...steps.map((step) => step.priceAfter * step.rateAfter)];
   const lots = lotsOf(trades, dates);
   // Dividends leave the price, so they're kept out of its growth and added as the cash they are
-  const receiver = isBroadFund ? "market" : steps.some((step) => step.usual === Infinity && step.sector !== 0) ? "sector" : "own";
+  const receiver = input.isDollar ? "currency" : isBroadFund ? "market" : steps.some((step) => step.usual === Infinity && step.sector !== 0) ? "sector" : "own";
 
   const logs = [{ market: 0, sector: 0, own: 0, unknown: 0, currency: 0, paid: 0, paidUnknown: 0 }];
   for (const step of steps) {
     const before = logs[logs.length - 1];
-    const parts = partsOf(step, isBroadFund);
-    const isUnknown = step.isUnknown && !isBroadFund;
+    const parts = partsOf(step, input);
+    const isUnknown = step.isUnknown && !isBroadFund && !input.isDollar;
     parts[isUnknown ? "unknown" : receiver] -= step.paid / step.priceBefore;
     const rate = step.rateAfter / step.rateBefore - 1;
     const price = step.priceAfter / step.priceBefore;
@@ -205,7 +209,7 @@ export function holdingMove(input: HoldingInput): HoldingMove {
       sector: before.sector + weight * parts.sector,
       own: before.own + weight * parts.own,
       unknown: before.unknown + weight * parts.unknown,
-      currency: before.currency + weight * rate * price,
+      currency: before.currency + weight * (parts.currency + rate * price),
       paid: before.paid + (isUnknown ? 0 : step.paid * step.rateAfter),
       paidUnknown: before.paidUnknown + (isUnknown ? step.paid * step.rateAfter : 0),
     });
@@ -241,7 +245,7 @@ export function holdingMove(input: HoldingInput): HoldingMove {
   let staked = 0;
   const bets = steps.flatMap((step, i) => {
     staked += stake[i];
-    return staked > 1e-6 ? [{ date: step.date, own: staked * partsOf(step, isBroadFund).own, isSplit: !isBroadFund && Number.isFinite(step.usual) }] : [];
+    return staked > 1e-6 ? [{ date: step.date, own: staked * partsOf(step, input).own, isSplit: !isBroadFund && Number.isFinite(step.usual) }] : [];
   });
   return { between, bets };
 }
@@ -250,14 +254,15 @@ export function holdingMove(input: HoldingInput): HoldingMove {
  * What the account would be worth on each date with one fund in place of everything it held. Every buy spends the same
  * share of its cash and every sale sells the same share of what that buy became, so it can never sell what it hasn't got.
  */
-export function sameMoneyIn(fund: DailyClose[], trades: Trade[], dates: string[], startingCash = 0, deposits: Payment[] = [], paid: Payment[] = []): number[] {
-  const priceOn = lookup(fund);
+export function sameMoneyIn(fund: { closes: DailyClose[]; dividends: Payment[] }, trades: Trade[], dates: string[], startingCash = 0, deposits: Payment[] = [], paid: Payment[] = []): number[] {
+  const priceOn = lookup(fund.closes);
   const orders = new Map<string, Trade[]>();
   for (const trade of inOrder(trades)) orders.set(dayOfTrade(trade), [...(orders.get(dayOfTrade(trade)) ?? []), trade]);
   const sumOn = (payments: Payment[], day: string) => payments.reduce((sum, { date, amount }) => (date === day ? sum + amount : sum), 0);
-  const days = [...new Set([...orders.keys(), ...[...deposits, ...paid].map(({ date }) => date)])].sort();
+  const days = [...new Set([...orders.keys(), ...[...deposits, ...paid, ...fund.dividends].map(({ date }) => date)])].sort();
 
   const held = new Map<string, { shares: number; units: number }>();
+  const unitsHeld = () => [...held.values()].reduce((sum, { units }) => sum + units, 0);
   let accountCash = startingCash;
   let cash = startingCash;
   const buy = (trade: Trade, price: number) => {
@@ -281,7 +286,8 @@ export function sameMoneyIn(fund: DailyClose[], trades: Trade[], dates: string[]
     for (; next < days.length && (days[next] <= date || i === dates.length - 1); next++) {
       const day = days[next];
       const added = sumOn(deposits, day);
-      cash += added;
+      // Paid out as cash, the same as the dividends of what it stands in for
+      cash += added + unitsHeld() * sumOn(fund.dividends, day);
       accountCash += added + sumOn(paid, day);
       // A day's sales pay for its purchases, unless the shares sold were only bought that day
       const today = orders.get(day) ?? [];
@@ -289,7 +295,7 @@ export function sameMoneyIn(fund: DailyClose[], trades: Trade[], dates: string[]
       const early = new Set(today.filter(isEarly));
       for (const trade of [...early, ...today.filter((trade) => !early.has(trade))]) (trade.trade_type === "BUY" ? buy : sell)(trade, priceOn(day));
     }
-    return cash + [...held.values()].reduce((sum, { units }) => sum + units, 0) * priceOn(date);
+    return cash + unitsHeld() * priceOn(date);
   });
 }
 

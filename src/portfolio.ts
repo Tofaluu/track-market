@@ -1,13 +1,13 @@
 // The portfolio's history, split day by day and holding by holding, for whichever screens show it.
 import { computed, effect, signal } from "@preact/signals";
 import { asHeld, splitDays, withDividends, type DailyClose, type DaySplit } from "./attribution";
-import { benchmarksFor, isBroadFund, isFund } from "./benchmarks";
+import { benchmarksFor, isBroadFund, isDollarFund, isFund } from "./benchmarks";
 import { ratesBetween } from "./currency";
 import type { ExposedHolding } from "./exposure";
 import { companyName } from "./format";
-import type { Payment, Trade } from "./ledger";
+import { dayOfTrade, type Payment, type Trade } from "./ledger";
 import { loadSplit } from "./loadSplit";
-import { holdingHistory, holdingMove, lookup, sameMoneyIn, totalOf, type HoldingDay, type HoldingMove } from "./portfolioMove";
+import { holdingHistory, holdingMove, lookup, sameMoneyIn, totalOf, type HoldingDay, type HoldingMove, type MoneyParts } from "./portfolioMove";
 import { fetchDailyCloses, fetchDailyHistory, formatYahooSymbol } from "./services/yahooFinance";
 import { store } from "./state";
 import { getStockExpectedCurrency, type Currency, type Stock } from "./stocks";
@@ -29,7 +29,10 @@ export type HoldingMoves = HoldingMove & {
   /** The name of what its sector part follows */
   sector?: string;
   isBroadFund: boolean;
+  isDollar: boolean;
   isCompany: boolean;
+  /** What the shares of one trade did from then until now. For a sale, what they would have done. */
+  sinceTrade: (trade: Trade) => MoneyParts;
   /** The fund that stands in for its sector */
   fund?: string;
   hasSpinOff: boolean;
@@ -64,12 +67,21 @@ const historyOf = (stock: Stock, range: Range) => fetchDailyHistory(formatYahooS
 
 async function splitOf(stock: Stock, closes: DailyClose[], range: Range, countsDividends: boolean): Promise<{ days: DaySplit[]; sector?: string }> {
   if (isBroadFund(stock)) return { days: [] };
+  if (isDollarFund(stock.symbol)) {
+    const days = closes.slice(1).map(({ date, close }, i) => {
+      const move = close / closes[i].close - 1;
+      return { from: closes[i].date, date, total: move, market: 0, sector: move, own: 0, usual: Infinity, follows: 0, marketMove: 0, sectorMove: move };
+    });
+    return { days, sector: "The US dollar" };
+  }
   if (!isFund(stock)) {
     const split = await loadSplit(stock, range, countsDividends);
+    if (split.status === "failed") throw new Error("Prices are missing");
     return split.status === "ready" ? { days: split.days, sector: split.benchmarks.sector?.name } : { days: [] };
   }
   // A narrow fund is its sector, so whatever the market doesn't explain is the sector's
   const fund = await fetchDailyHistory(MARKET_FUNDS[getStockExpectedCurrency(stock.symbol, stock.sector, stock.currency)], range);
+  if (fund.closes.length === 0) throw new Error("Prices are missing");
   const market = countsDividends ? withDividends(fund.closes, fund.dividends) : fund.closes;
   return { days: market.length > 0 ? splitDays(closes, market).map((day) => ({ ...day, sector: day.own, own: 0, usual: Infinity })) : [], sector: companyName(stock.name) };
 }
@@ -115,7 +127,7 @@ export async function refreshPortfolio() {
   const yardstick = yardstickFor(currency, firstTrade.slice(0, 10));
   const [usdToCad, fund, histories] = await Promise.all([
     fetchDailyCloses("USDCAD=X", "10y"),
-    fetchDailyHistory(formatYahooSymbol(yardstick.symbol), range).then(({ closes, dividends }) => (countsDividends ? withDividends(closes, dividends) : closes)),
+    fetchDailyHistory(formatYahooSymbol(yardstick.symbol), range),
     Promise.all(stocks.map((stock) => historyOf(stock, range))),
   ]);
   if (request !== latest) return;
@@ -128,16 +140,18 @@ export async function refreshPortfolio() {
     if (store.trades.peek() !== trades) return;
   }
 
-  if (usdToCad.length === 0 || histories.some((history) => history.closes.length === 0)) {
-    // One missing price would make every total wrong, so show nothing new instead
+  // One missing price would make every total wrong, so show nothing new instead
+  const giveUp = () => {
     if (moves.peek()?.trades !== trades) moves.value = { trades, result: "failed" };
-    return;
+  };
+  if (usdToCad.length === 0 || histories.some((history) => history.closes.length === 0)) {
+    return giveUp();
   }
   const holdings = await Promise.all(
     stocks.map(async (stock, i) => {
       // The database pays nothing out, so there a spin-off has to stay in the price
       const { closes, dividends: paid } = countsDividends ? asHeld(histories[i]) : { closes: histories[i].closes, dividends: [] };
-      const grown = countsDividends ? withDividends(histories[i].closes, histories[i].dividends) : closes;
+      const grown = withDividends(closes, paid);
       const { days, sector } = await splitOf(stock, grown, range, countsDividends);
       const rates = ratesBetween(getStockExpectedCurrency(stock.symbol, stock.sector, stock.currency), currency, usdToCad);
       const latestPrice = closes[closes.length - 1].close * (rates ? rates[rates.length - 1].close : 1);
@@ -151,7 +165,10 @@ export async function refreshPortfolio() {
         dividends: paid,
         rates,
         isBroadFund: isBroadFund(stock),
+        isDollar: isDollarFund(stock.symbol),
       };
+      const firstBought = input.trades.map(dayOfTrade).sort()[0];
+      const afterTrades = new Map<string, MoneyParts>();
       return {
         stock,
         history: holdingHistory(input),
@@ -162,15 +179,21 @@ export async function refreshPortfolio() {
         dividends,
         sector,
         isBroadFund: input.isBroadFund,
+        isDollar: input.isDollar,
         isCompany: !isFund(stock),
+        sinceTrade: (trade: Trade) => {
+          if (!afterTrades.has(trade.id)) afterTrades.set(trade.id, holdingMove({ ...input, trades: [{ ...trade, trade_type: "BUY" }] }).between("", "9999"));
+          return afterTrades.get(trade.id)!;
+        },
         fund: benchmarksFor(stock)?.sector?.symbol,
-        hasSpinOff: countsDividends && histories[i].spinOffs.length > 0,
+        hasSpinOff: countsDividends && histories[i].spinOffs.some((spinOff) => spinOff.date > firstBought),
         closesInAccount: inAccount(closes),
         grownInAccount: inAccount(grown),
       };
     }),
-  );
+  ).catch(() => null);
   if (request !== latest) return;
+  if (!holdings) return giveUp();
 
   const gained = new Map<string, number>();
   for (const { history } of holdings) for (const day of history) gained.set(day.date, (gained.get(day.date) ?? 0) + totalOf(day));
@@ -190,8 +213,12 @@ export async function refreshPortfolio() {
   const values = dates.map((date, i) => (value += gained.get(date)! + deposits[i]));
   const rates = ratesBetween(yardstick.currency, currency, usdToCad);
   const rateOn = rates && lookup(rates);
-  const fundInAccount = rateOn ? fund.map(({ date, close }) => ({ date, close: close * rateOn(date) })) : fund;
-  const sameMoney = fund.length > 0 ? sameMoneyIn(fundInAccount, trades, dates, store.startingCash.peek(), store.deposits.peek(), store.dividends.peek()?.paid ?? []) : [];
+  const rateAt = (date: string) => rateOn?.(date) ?? 1;
+  const fundInAccount = {
+    closes: fund.closes.map(({ date, close }) => ({ date, close: close * rateAt(date) })),
+    dividends: countsDividends ? fund.dividends.map(({ date, amount }) => ({ date, amount: amount * rateAt(date) })) : [],
+  };
+  const sameMoney = fund.closes.length > 0 ? sameMoneyIn(fundInAccount, trades, dates, store.startingCash.peek(), store.deposits.peek(), store.dividends.peek()?.paid ?? []) : [];
   moves.value = { trades, result: { trades, range, holdings, dates, values, deposits, yardstick: sameMoney, yardstickName: yardstick.symbol } };
 }
 

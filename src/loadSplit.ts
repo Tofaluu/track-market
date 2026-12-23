@@ -15,7 +15,8 @@ export async function loadSplit(stock: Stock, range: "2y" | "10y" = "2y", counts
   const symbols = [formatYahooSymbol(stock.symbol, stock.sector, stock.currency), benchmarks.market.symbol, ...(benchmarks.sector ? [benchmarks.sector.symbol] : [])];
   const histories = await Promise.all(symbols.map((symbol) => fetchDailyHistory(symbol, range)));
   const [closes, market, sector = []] = histories.map((history) => (countsDividends ? withDividends(history.closes, history.dividends) : history.closes));
-  if (closes.length === 0 || market.length === 0) return { status: "failed" };
+  // Without the sector's fund, its part would quietly land on the company
+  if (closes.length === 0 || market.length === 0 || (benchmarks.sector && sector.length === 0)) return { status: "failed" };
   const withSector = sector.length > 0 ? splitDays(closes, market, sector) : [];
   const marketOnly = splitDays(closes, market);
   if (marketOnly.length === 0) return { status: "too-new" };

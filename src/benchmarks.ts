@@ -97,6 +97,9 @@ const BROAD_FUNDS = new Set(
 );
 export const isBroadFund = (stock: Pick<Stock, "symbol" | "name" | "sector">) => isFund(stock) && BROAD_FUNDS.has(stock.symbol.replace(/\.(TO|US)$/, ""));
 
+/** Holds nothing but US dollars, and is mostly used to change money cheaply. */
+export const isDollarFund = (symbol: string) => symbol === "DLR.TO";
+
 /** Nothing for funds: they hold many companies, so there is no single company's part to find. */
 export function benchmarksFor(stock: Pick<Stock, "symbol" | "name" | "sector" | "currency">): Benchmarks | null {
   if (isFund(stock)) return null;

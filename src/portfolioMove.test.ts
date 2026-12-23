@@ -69,7 +69,7 @@ describe("sameMoneyIn", () => {
   const dates = market.slice(40).map((day) => day.date);
 
   it("follows the fund from the day the money went in", () => {
-    const worth = sameMoneyIn(market, [trade(day1.date, "RY", "BUY", 10, 100)], dates, 1000);
+    const worth = sameMoneyIn({ closes: market, dividends: [] }, [trade(day1.date, "RY", "BUY", 10, 100)], dates, 1000);
     expect(worth[0]).toBeCloseTo(1000, 6);
     expect(last(worth.map((close) => ({ date: "", close })))).toBeCloseTo((1000 * end.close) / day1.close, 6);
   });
@@ -77,13 +77,20 @@ describe("sameMoneyIn", () => {
   it("matches an account that held the fund all along", () => {
     const own = [trade(day1.date, "SPY", "BUY", 5, day1.close), trade(day2.date, "SPY", "SELL", 2, day2.close), trade(day3.date, "SPY", "BUY", 1, day3.close)];
     const cash = 10_000 - 5 * day1.close + 2 * day2.close - day3.close;
-    expect(sameMoneyIn(market, own, dates, 10_000).at(-1)).toBeCloseTo(cash + 4 * end.close, 6);
+    expect(sameMoneyIn({ closes: market, dividends: [] }, own, dates, 10_000).at(-1)).toBeCloseTo(cash + 4 * end.close, 6);
+  });
+
+  it("matches it with dividends paid as cash too", () => {
+    const dividends = [{ date: day2.date, amount: 3 }];
+    const own = [trade(day1.date, "SPY", "BUY", 5, day1.close)];
+    const worth = sameMoneyIn({ closes: market, dividends }, own, dates, 5 * day1.close, [], [{ date: day2.date, amount: 15 }]);
+    expect(worth.at(-1)).toBeCloseTo(5 * end.close + 15, 6);
   });
 
   it("never sells what it hasn't got, however well the stock did", () => {
     // Up 100-fold, all sold, and all of it put into something else the same day
     const winner = [trade(day1.date, "NVDA", "BUY", 10, 1), trade(day2.date, "KO", "BUY", 10, 100), trade(day2.date, "NVDA", "SELL", 10, 100)];
-    const worth = sameMoneyIn(market, winner, dates, 0, [{ date: day1.date, amount: 10 }]);
+    const worth = sameMoneyIn({ closes: market, dividends: [] }, winner, dates, 0, [{ date: day1.date, amount: 10 }]);
     expect(Math.min(...worth)).toBeGreaterThan(5);
     expect(worth.at(-1)).toBeCloseTo((10 * end.close) / day1.close, 6);
   });

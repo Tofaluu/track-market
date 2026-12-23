@@ -14,7 +14,7 @@ export function SharedView({ move }: { move: SharedMove }) {
     { name: "Sectors", part: parts.sector, cause: "sector" },
     { name: "The companies themselves", part: parts.own, cause: "company" },
     { name: currency === "CAD" ? "US dollar" : "Canadian dollar", part: parts.currency },
-    { name: "Timing of trades", part: parts.timing },
+    { name: "Trade timing and fees", part: parts.timing },
     { name: "Too early to split", part: parts.unknown },
   ];
   return (

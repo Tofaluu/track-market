@@ -7,11 +7,15 @@ import { midSentence } from "../explainMove";
 const percent = (share: number) => `${Math.round(share * 100)}%`;
 const SHOWN = 5;
 
-export function Exposure({ holdings }: { holdings: PortfolioMoves["holdings"] }) {
+/** One stock is explained better on its own page. */
+function exposureFor(holdings: PortfolioMoves["holdings"]) {
   const held = exposedHoldings(holdings);
-  // One stock is explained better on its own page
-  if (held.length < 2) return null;
-  const exposure = exposureOf(held);
+  return held.length < 2 ? null : exposureOf(held);
+}
+export const hasExposure = (holdings: PortfolioMoves["holdings"]) => exposureFor(holdings) !== null;
+
+export function Exposure({ holdings }: { holdings: PortfolioMoves["holdings"] }) {
+  const exposure = exposureFor(holdings);
   if (!exposure) return null;
   const { sources, follows } = exposure;
   const shown = sources.filter((source) => source.share >= 0.01).slice(0, SHOWN);
@@ -21,7 +25,7 @@ export function Exposure({ holdings }: { holdings: PortfolioMoves["holdings"] })
   const widest = Math.max(...shown.map((source) => source.share));
 
   return (
-    <section aria-labelledby="exposure-heading" class="mt-8">
+    <section aria-labelledby="exposure-heading" class="mt-4">
       <h3 id="exposure-heading" class="text-sm font-semibold text-ink">
         What it rides on
       </h3>

@@ -2,7 +2,7 @@
 import { useState } from "preact/hooks";
 import { buildTrades, readTrades, type Imported } from "../importTrades";
 import { formatPrice } from "../format";
-import { dayOfTrade } from "../ledger";
+import { adjustForSplits, dayOfTrade, settle } from "../ledger";
 import { store } from "../state";
 import { getStockExpectedCurrency } from "../stocks";
 import { Dialog, DialogHeader } from "./Dialog";
@@ -39,6 +39,7 @@ export function ImportDialog() {
     close();
   };
 
+  const endsWith = found ? settle(adjustForSplits(found.trades, found.splits)).positions.filter((position) => position.quantity > 1e-3) : [];
   const flagged = found?.trades.filter((trade) => trade.warning) ?? [];
 
   return (
@@ -58,7 +59,7 @@ export function ImportDialog() {
               {found.trades.length} {found.trades.length === 1 ? "trade" : "trades"} in {new Set(found.trades.map((trade) => trade.symbol)).size}{" "}
               {new Set(found.trades.map((trade) => trade.symbol)).size === 1 ? "stock" : "stocks"}.
             </strong>{" "}
-            {flagged.length > 0 ? `Check the ${flagged.length === 1 ? "one" : flagged.length} marked below first.` : "Every price is close to what the stock traded at that day."}
+            {flagged.length > 0 ? `Check the ${flagged.length === 1 ? "one" : flagged.length} marked below first.` : found.skipped.length > 0 ? "Some lines couldn’t be used, so check what was left out." : "Every price is close to what the stock traded at that day."}
           </p>
           <div class="max-h-60 overflow-y-auto rounded-lg border border-line">
             <table class="w-full text-xs">
@@ -103,6 +104,12 @@ export function ImportDialog() {
                 {found.ignored > 0 && <li>{found.ignored} that weren’t completed buys or sells of a stock</li>}
               </ul>
             </details>
+          )}
+          {endsWith.length > 0 && (
+            <p>
+              <strong class="font-semibold text-ink">You’d own today:</strong>{" "}
+              {endsWith.map((position) => `${shareCount(Math.round(position.quantity * 1e4) / 1e4)} ${position.symbol}`).join(", ")}. If your broker says otherwise, a trade is missing: go back and add it.
+            </p>
           )}
           <p>This replaces the portfolio you have here now. Money goes in on the days your trades needed it, and what you sold for stays as cash.</p>
           <div class="flex justify-end gap-2 border-t border-line pt-5">

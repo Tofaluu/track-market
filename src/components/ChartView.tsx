@@ -470,6 +470,7 @@ export function ChartView({ stock }: ChartViewProps) {
           )}
         </WhyItMoved>
       )}
+      {split.status === "failed" && canExplain && <p class="shrink-0 pb-4 text-sm text-ink-muted">Some prices are missing, so this move can’t be split right now. Try again in a minute.</p>}
       {split.status === "too-new" && canExplain && (
         <p class="shrink-0 pb-4 text-sm text-ink-muted">{companyName(stock.name)} hasn’t traded for a year yet, so its moves can’t be split.</p>
       )}

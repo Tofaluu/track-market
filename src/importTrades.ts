@@ -2,7 +2,7 @@
 // which are needed to look up prices.
 import { adjustForSplits, inOrder, roundPrice, signedShares, type Trade } from "./ledger";
 import { lookup } from "./portfolioMove";
-import { appSymbol, fetchDailyCloses, fetchDailyHistory, formatYahooSymbol } from "./services/yahooFinance";
+import { appSymbol, fetchDailyCloses, fetchDailyHistory, formatYahooSymbol, type StockSplit } from "./services/yahooFinance";
 import { getStockExpectedCurrency, type Currency } from "./stocks";
 
 export type ImportRow = {
@@ -13,6 +13,10 @@ export type ImportRow = {
   /** In `currency`, when the file has them. Without a price, that day's close is used. */
   price?: number;
   currency?: Currency;
+  /** What the broker charged for the whole trade, when that isn't in the price already */
+  fee?: number;
+  /** Shares moved in from another broker. What they cost there isn't known, so they count from that day. */
+  isTransfer?: boolean;
 };
 
 function cellsOf(text: string): { rows: string[][]; separator: string } {
@@ -47,6 +51,8 @@ const COLUMNS = {
   detail: ["data discriminator", "level of detail"],
 };
 type Column = keyof typeof COLUMNS;
+/** Every one of these counts, since some brokers list several */
+const FEES = ["commission", "commission ($)", "commissions", "fees ($)", "fees", "fee", "fees & comm", "fees & commissions", "comm/fee", "ib commission", "commission fees", "commission/fees"];
 /** So "Trade Date", "trade_date" and "TradeDate" are one name */
 const squash = (name: string) => name.toLowerCase().replace(/[^a-z0-9$]/g, "");
 
@@ -79,6 +85,8 @@ function dateIn(cell: string, dayFirst: boolean): string | null {
 
 /** Selling borrowed shares, and buying them back. */
 const SHORT = /\b(sell short|sold short|short sell|short sale|buy to cover|bought to cover|cover short|sell to open|buy to close)\b/i;
+
+const TRANSFER_IN = /\btransfer(red)?\b.*\b(in|incoming)\b|\bincoming transfer\b/i;
 
 /** Whichever word comes first decides, so a sale of "HUBBELL INC CLASS B" stays a sale. */
 function sideOf(action: string): Trade["trade_type"] | null {
@@ -116,6 +124,7 @@ export function readTrades(text: string): { rows: ImportRow[]; ignored: number; 
   const detail = ["order", "trade", "execution"].find((name) => details.includes(name));
 
   const dayFirst = body.some((row) => Number(NUMERIC_DATE.exec(row[at.date] ?? "")?.[1]) > 12);
+  const feeColumns = header.flatMap((cell, i) => (FEES.some((name) => squash(name) === squash(cell)) ? [i] : []));
   let shorts = 0;
   const rows = body.flatMap((row, i): ImportRow[] => {
     if (detail && details[i] !== detail) return [];
@@ -127,9 +136,10 @@ export function readTrades(text: string): { rows: ImportRow[]; ignored: number; 
     const number = (column: Column) => numberIn(cell(column), separator === ";");
     if (/cancel|reject|expired|pending|fail/i.test(cell("status")) || (cell("kind") && !/^(stocks?|stk|equity|etf)$/i.test(cell("kind")))) return [];
     const quantity = Math.abs(number("quantity"));
-    const trade_type = actionColumns.length === 0 ? (number("quantity") < 0 ? "SELL" : "BUY") : (actionColumns.map((i) => sideOf(row[i] ?? "")).find((side) => side !== null) ?? null);
+    const isTransfer = actionColumns.some((at) => TRANSFER_IN.test(row[at] ?? ""));
+    const trade_type = isTransfer ? "BUY" : actionColumns.length === 0 ? (number("quantity") < 0 ? "SELL" : "BUY") : (actionColumns.map((i) => sideOf(row[i] ?? "")).find((side) => side !== null) ?? null);
     const date = dateIn(cell("date"), dayFirst);
-    const symbol = cell("symbol").toUpperCase().replace(/^(TSX|TSE|NYSE|NASDAQ):/, "").replace(/^\./, "").replace(/[ /]/, ".");
+    const symbol = cell("symbol").toUpperCase().replace(/^(TSX|TSE|NYSE|NASDAQ):/, "").replace(/^\./, "").replace(/[ /]/, ".").replace(/^DLR[.-]U(\.TO)?$/, "DLR.U");
     if (!trade_type || !date || !(quantity > 0) || !/^[A-Z0-9.^-]{1,12}$/.test(symbol)) return [];
     // Money-market funds are where brokers park cash, not something anyone picked
     if (/^[A-Z]{3}XX$/.test(symbol)) return [];
@@ -137,7 +147,22 @@ export function readTrades(text: string): { rows: ImportRow[]; ignored: number; 
     const price = Math.abs(number("price"));
     const amount = Math.abs(number("amount"));
     const currency = /\b(CAD|USD)\b/i.exec(cell("currency"))?.[1].toUpperCase() as Currency | undefined;
-    return [{ date, symbol, trade_type, quantity, price: price > 0 ? price : amount > 0 ? amount / quantity : undefined, currency }];
+    // DLR and DLR.U are the same shares in two currencies: people buy one and sell the other to change money
+    const isDollars = symbol === "DLR.U";
+    if (isTransfer) return [{ date, symbol, trade_type, quantity, isTransfer }];
+    // A price worked out from the total has the fee in it already
+    const fee = price > 0 ? feeColumns.reduce((sum, i) => sum + Math.abs(numberIn(row[i], separator === ";") || 0), 0) : 0;
+    return [
+      {
+        date,
+        symbol: isDollars ? "DLR.TO" : symbol,
+        trade_type,
+        quantity,
+        price: price > 0 ? price : amount > 0 ? amount / quantity : undefined,
+        currency: isDollars ? "USD" : currency,
+        ...(fee > 0 && { fee }),
+      },
+    ];
   });
   if (rows.length === 0) throw new Error("No buys or sells were found in that file.");
   return { rows, ignored: cells.length - headerAt - 1 - rows.length - shorts, shorts };
@@ -170,7 +195,7 @@ const inBoth = (price: number, currency: Currency, usdToCad: number) =>
 
 /** `warning` marks a row worth a second look before importing it. */
 export type ImportedTrade = Trade & { currency: Currency; paid: number; warning?: string };
-export type Imported = { trades: ImportedTrade[]; skipped: string[] };
+export type Imported = { trades: ImportedTrade[]; skipped: string[]; splits: Record<string, StockSplit[]> };
 
 /** One listing a symbol could mean, and the currency its prices would be in. */
 type Candidate = { symbol: string; priced: Currency };
@@ -192,8 +217,8 @@ const nowCalled = (row: ImportRow): ImportRow => {
 function candidatesFor({ symbol, currency }: ImportRow): Candidate[] {
   const isMarked = /\.(TO|V|NE|CN)$/.test(symbol);
   // Yahoo writes share classes with a dash: BRK-B
-  const yahoo = isMarked ? symbol : (SHARE_CLASSES[symbol] ?? symbol.replace(".", "-"));
-  const canadian = appSymbol(isMarked ? symbol : `${yahoo}.TO`, true);
+  const yahoo = isMarked ? symbol.replace(/\.(?=.*\.)/g, "-") : (SHARE_CLASSES[symbol] ?? symbol.replace(".", "-"));
+  const canadian = appSymbol(isMarked ? yahoo : `${yahoo}.TO`, true);
   const american = appSymbol(yahoo, false);
   if (isMarked) return [{ symbol: canadian, priced: currency ?? "CAD" }];
   // A Canadian broker can report a US stock in Canadian dollars
@@ -264,7 +289,9 @@ export async function buildTrades(rows: ImportRow[], now = new Date()): Promise<
         const [paid, currency] = row.price === undefined ? [close.price, native] : [row.price, priced];
         const error = errorOf(row, best.candidate);
         const warning =
-          error !== null && error > FAR_OFF
+          row.isTransfer
+            ? "Moved in from another broker, so it counts from that day"
+            : error !== null && error > FAR_OFF
             ? `It closed at ${close.price.toFixed(2)} ${native} that day`
             : isGuess
               ? "Could also be the Canadian listing. Add a Currency column to choose."
@@ -275,7 +302,7 @@ export async function buildTrades(rows: ImportRow[], now = new Date()): Promise<
           symbol,
           trade_type: row.trade_type,
           quantity: row.quantity,
-          ...inBoth(paid, currency, rateOn(close.date)),
+          ...inBoth(paid + ((row.trade_type === "BUY" ? 1 : -1) * (row.fee ?? 0)) / row.quantity, currency, rateOn(close.date)),
           paid,
           currency,
           warning,
@@ -298,5 +325,5 @@ export async function buildTrades(rows: ImportRow[], now = new Date()): Promise<
     return [trades.find((trade) => trade.id === adjusted.id)!];
   });
   if (kept.length === 0) throw new Error("None of those trades could be matched to a US or Canadian stock.");
-  return { trades: kept, skipped: [...skipped] };
+  return { trades: kept, skipped: [...skipped], splits };
 }
