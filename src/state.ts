@@ -212,7 +212,10 @@ class StockStore {
       // A link can name any stock, or none at all. One typed by hand can leave out the ".TO".
       let stock = await findStock(symbol);
       if (!stock.sector && symbol.endsWith(".US")) stock = await findStock(symbol.slice(0, -3));
-      if (!stock.sector) return this.showToast(`${symbol} isn’t a US or Canadian stock TrackMarket can find.`);
+      if (!stock.sector) {
+        const wasAnswered = (await searchListings(formatYahooSymbol(symbol))) !== null;
+        return this.showToast(wasAnswered ? `${symbol} isn’t a US or Canadian stock TrackMarket can find.` : `Yahoo Finance didn’t answer, so ${symbol} couldn’t be opened. Try again in a minute.`);
+      }
       symbol = stock.symbol;
       if (!this.isListed(symbol)) {
         this.visiting.value = stock;
