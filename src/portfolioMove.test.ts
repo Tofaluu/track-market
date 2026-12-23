@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { asHeld, splitDays, withDividends, type DailyClose } from "./attribution";
 import { adjustForSplits, depositsFor, settle, STARTING_CASH, tradeProblem, type Trade } from "./ledger";
-import { addParts, holdingHistory, holdingMove, judge, lotsOf, sameMoneyIn, totalOf, cashMoves, yearlyReturn, heldIn } from "./portfolioMove";
+import { addParts, holdingHistory, holdingMove, judge, lotsOf, sameMoneyIn, totalOf, cashMoves, yearlyReturn, heldIn, hurdleOf } from "./portfolioMove";
 
 function wander(seed: number, start: number, size: number, days = 300): DailyClose[] {
   let state = seed;
@@ -265,4 +265,18 @@ describe("heldIn", () => {
     // From the second close, only what was there then
     expect(heldIn([10, 20, 40], 100, [0, 50, 0], 1)).toEqual([200]);
   });
+});
+
+it("sets the hurdle where the verdict changes", () => {
+  // A company that swings 1% on its own each day
+  const moves = Array.from({ length: 250 }, (_, i) => (i % 2 ? 0.01 : -0.01));
+  const hurdle = hurdleOf(moves)!;
+  expect(hurdle).toBeGreaterThan(0.4);
+  const verdictAt = (year: number) => {
+    // The same swings, leaning far enough to add up to `year`
+    const lean = year / 250;
+    const swing = Math.sqrt(0.01 ** 2 - lean ** 2);
+    return judge(moves.map((move, i) => ({ date: String(1000 + i), own: Math.sign(move) * swing + lean, isSplit: true })))!.isClear;
+  };
+  expect([verdictAt(hurdle * 0.98), verdictAt(hurdle * 1.02)]).toEqual([false, true]);
 });

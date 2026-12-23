@@ -11,7 +11,7 @@ export type Cause = "market" | "sector" | "company";
 /** `cause` is the one the sentence ends on, when there is one. */
 export type Said = { headline: string; cause?: Cause };
 
-export const formatPart = (part: number) => `${part >= 0 ? "+" : "−"}${Math.abs(part * 100).toFixed(1)}%`;
+export const formatPart = (part: number) => `${part >= 0 ? "+" : "−"}${Math.abs(part * 100).toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;
 
 /** Names are written to start a row; mid-sentence only proper nouns keep their capital. */
 export const midSentence = (name: string) => (/^The |^(?!Canadian|Chinese|Brazilian|Indian|Japanese|European).* (stocks|miners)$/.test(name) ? name[0].toLowerCase() + name.slice(1) : name);

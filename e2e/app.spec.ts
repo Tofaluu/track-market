@@ -194,6 +194,11 @@ test("a purchase can be dated in the past, at that day's price", async ({ page }
   await page.getByRole("button", { name: /^Portfolio/ }).click();
   await page.getByRole("button", { name: "Since start" }).click();
   await expect(page.getByRole("region", { name: "Why it moved" })).toContainText("since Jun 10");
+  // Anyone can pick a winner afterwards, so there's no verdict, and its file says so too
+  await expect(page.getByRole("region", { name: "Skill or luck?" })).toContainText("picked in hindsight");
+  const saved = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Save trades as CSV" }).click();
+  expect(await (await import("node:fs/promises")).readFile(await (await saved).path(), "utf8")).toMatch(/,Entered later\n2026-06-10,MSFT,Buy,1,.*,yes$/);
 });
 
 test("Gemini is asked only about the days on screen, and its links are checked", async ({ page }) => {

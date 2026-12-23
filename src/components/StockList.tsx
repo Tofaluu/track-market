@@ -87,7 +87,9 @@ function useListings(query: string) {
     if (!query) return;
     let isCurrent = true;
     const timer = setTimeout(() => {
-      void searchListings(query).then((listings) => isCurrent && setFound({ query, listings }));
+      void searchListings(query)
+        .then((listings) => (listings?.length === 0 ? searchListings(query, true) : listings))
+        .then((listings) => isCurrent && setFound({ query, listings }));
     }, 250);
     return () => {
       isCurrent = false;
@@ -99,8 +101,10 @@ function useListings(query: string) {
 
 export function StockList() {
   const query = store.searchQuery.value.trim();
-  const stocks = store.filteredStocks.value;
   const { isLoading, listings } = useListings(query);
+  const matches = store.filteredStocks.value;
+  // Yahoo can see past a typo to a stock that's already here
+  const stocks = matches.length > 0 ? matches : store.stocks.value.filter((stock) => listings?.some((listing) => listing.symbol === stock.symbol));
   const listed = new Set(store.stocks.value.map((stock) => stock.symbol));
   const others = (listings ?? []).filter((listing) => !listed.has(listing.symbol));
   const shares = new Map(store.positions.value.map((position) => [position.symbol, position.quantity]));

@@ -3,6 +3,8 @@ import { useEffect, useState } from "preact/hooks";
 import { midSentence } from "../explainMove";
 import { exposureOf, likeness, type ExposedHolding } from "../exposure";
 import { exposedHoldings, exposedStock, portfolioMoves } from "../portfolio";
+import { isFund } from "../benchmarks";
+import { hurdleOf } from "../portfolioMove";
 import type { Stock } from "../stocks";
 
 const percent = (share: number) => `${Math.round(Math.max(0, share) * 100)}%`;
@@ -15,15 +17,28 @@ export function TradeEffect({ stock, amount }: { stock: Stock; amount: number })
   const others = owned.filter((holding) => holding.symbol !== stock.symbol);
   const isAlone = others.length === 0;
   useEffect(() => {
-    if (isAlone) return;
     let isCurrent = true;
     exposedStock(stock).then((found) => isCurrent && setCandidate(found), () => {});
     return () => {
       isCurrent = false;
     };
-  }, [stock.symbol, isAlone]);
-  if (isAlone || !candidate || !(amount > 0)) return null;
+  }, [stock.symbol]);
+  if (!candidate) return null;
+  const hurdle = isFund(stock) ? null : hurdleOf(candidate.days.slice(-250).map((day) => day.own));
+  return (
+    <>
+      {hurdle !== null && (
+        <p class="text-sm leading-relaxed text-ink-muted">
+          To look like more than luck within a year, {candidate.company} would have to beat its market{candidate.sector ? " and sector" : ""} by about <strong class="font-semibold text-ink">{Math.round(hurdle * 100)}%</strong>.
+        </p>
+      )}
+      {!isAlone && amount > 0 && <Bets stock={stock} amount={amount} candidate={candidate} owned={owned} others={others} />}
+    </>
+  );
+}
 
+type Owned = ReturnType<typeof exposedHoldings>;
+function Bets({ stock, amount, candidate, owned, others }: { stock: Stock; amount: number; candidate: Omit<ExposedHolding, "worth">; owned: Owned; others: Owned }) {
   const before = exposureOf(owned);
   const ownedWorth = owned.find((holding) => holding.symbol === stock.symbol)?.worth ?? 0;
   const after = exposureOf([...others, { ...candidate, worth: ownedWorth + amount }]);

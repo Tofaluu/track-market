@@ -38,7 +38,7 @@ export function TradeHistory({ holdings }: { holdings: PortfolioMoves["holdings"
   const switches = switchesOf(trades.filter(canCompare), (trade) => worthNow(trade, bySymbol.get(trade.symbol)!) - trade.price);
   const nameOf = (symbol: string) => companyName(bySymbol.get(symbol)!.stock.name);
   const answers = trades.flatMap((trade) => {
-    const holding = trade.reason && !isGone(trade.symbol) ? bySymbol.get(trade.symbol) : undefined;
+    const holding = trade.reason && !trade.isHindsight && !isGone(trade.symbol) ? bySymbol.get(trade.symbol) : undefined;
     const next = holding && since(trade, holding);
     return next ? [Math.abs(next.own) < TELLING * trade.price * trade.quantity ? 0 : Math.sign(next.own)] : [];
   });
@@ -90,7 +90,8 @@ export function TradeHistory({ holdings }: { holdings: PortfolioMoves["holdings"
                 {trade.reason && (
                   <p class="mt-1 text-xs leading-relaxed text-ink-muted">
                     “{trade.reason}”{" "}
-                    {next && (
+                    {trade.isHindsight && <span class="font-medium text-ink">Written afterwards, so it isn’t scored.</span>}
+                    {next && !trade.isHindsight && (
                       <span class="font-medium text-ink">
                         {Math.abs(next.own) < TELLING * trade.price * trade.quantity
                           ? `No answer yet: ${name} itself has barely moved, beyond its market and sector.`

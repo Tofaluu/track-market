@@ -86,6 +86,14 @@ The bound holds for looking again and again from one starting day. It does not h
 
 The odds are for the companies' average day, and the dollars are what the days compounded to. A very jumpy stock can beat its sector on the average day and still lose money, because a 50% fall needs a 100% rise to undo. When the two point different ways, no odds are given.
 
+### Trades picked in hindsight
+
+Anyone can enter a purchase of NVIDIA dated 2022 and look brilliant. A trade typed in more than a week after its date is marked, and while a portfolio has one there is no verdict on luck, and its reason is never scored. Trades from a broker's file are taken at their word, since the app can't tell a real file from an edited one.
+
+### Before buying
+
+"To look like more than luck within a year, NVIDIA would have to beat its market and sector by about 110%" is the same bound turned around: how big a year's own part would have to be to pass it, if the company keeps swinging as it did over the past year.
+
 ### Against blind picks
 
 The dots replace each of your companies with a random one from a list of 5 to 16 in the same sector fund, for the same money and the same days. Funds are left out. The lists are companies that are well known *today*, so they leave out the ones that failed, and the crowd does better than a real one would have.

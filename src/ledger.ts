@@ -15,7 +15,13 @@ export type Trade = {
   isTransfer?: boolean;
   /** Why it was bought, in the buyer's words */
   reason?: string;
+  /** Entered long after its date, by someone who could see how it turned out */
+  isHindsight?: boolean;
 };
+
+/** A few days late is someone catching up. Any later, and the outcome was there to see. */
+const LATE_DAYS = 7;
+export const isHindsight = (date: string, now = Date.now()) => now - Date.parse(`${date}T20:00:00Z`) > LATE_DAYS * 86_400_000;
 
 export type Position = { symbol: string; quantity: number; average_cost: number };
 

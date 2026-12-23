@@ -5,7 +5,7 @@ import { MAX_STOCKS } from "./constants";
 import type { DailyClose } from "./attribution";
 import { localCurrency, ratesBetween, tradesIn } from "./currency";
 import type { PastPrice } from "./importTrades";
-import { adjustForSplits, dayOfTrade, inOrder, depositsFor, lowestCash, roundPrice, settle, signedShares, STARTING_CASH, tradeProblem, type Payment, type Trade } from "./ledger";
+import { isHindsight, adjustForSplits, dayOfTrade, inOrder, depositsFor, lowestCash, roundPrice, settle, signedShares, STARTING_CASH, tradeProblem, type Payment, type Trade } from "./ledger";
 import { isMarketOpen } from "./marketHours";
 import { buildSampleTrades, sampleSymbols } from "./samplePortfolio";
 import { supabase } from "./services/supabase";
@@ -174,6 +174,7 @@ class StockStore {
       this.isAuthModalOpen.value = true;
     }
     void this.openFromAddress();
+    void this.fillSectors();
     window.addEventListener("hashchange", () => void this.openFromAddress());
 
     let account: string | null | undefined;
@@ -281,6 +282,13 @@ class StockStore {
     if (this.sampleFailed.value && !this.ownsAccount.value) void this.loadSample();
   }
 
+  /** One saved while Yahoo left its sector out would count what its sector did as the company's own. */
+  private async fillSectors() {
+    const blank = this.stocks.peek().filter((stock) => !stock.sector);
+    const found = new Map(await Promise.all(blank.map(async ({ symbol }) => [symbol, (await findStock(symbol)).sector] as const)));
+    if ([...found.values()].some(Boolean)) this.stocks.value = this.stocks.value.map((stock) => (found.get(stock.symbol) ? { ...stock, sector: found.get(stock.symbol)! } : stock));
+  }
+
   private async syncNew(stocks: Stock[]) {
     this.applyQuotes(await fetchQuotes(stocks));
   }
@@ -334,7 +342,8 @@ class StockStore {
   /** A stock that was traded, whether or not it's still on the watchlist. */
   async stockOf(symbol: string): Promise<Stock> {
     if (isGone(symbol)) return newStock({ symbol, name: symbol.slice(0, -GONE.length), sector: "" });
-    const stock = this.stocks.peek().find((listed) => listed.symbol === symbol) ?? this.known[symbol] ?? (await findStock(symbol));
+    const listed = this.stocks.peek().find((stock) => stock.symbol === symbol);
+    const stock = [listed, this.known[symbol]].find((stock) => stock?.sector) ?? (await findStock(symbol));
     if (stock.sector && !this.known[symbol]) write(KNOWN_KEY, (this.known = { ...this.known, [symbol]: { ...stock, synced: false } }));
     return stock;
   }
@@ -434,7 +443,9 @@ class StockStore {
       const price = currency === "CAD" ? trade.price : (trade.usd ?? trade.price / lookup(this.rates.value)(dayOfTrade(trade)));
       return [dayOfTrade(trade), formatYahooSymbol(stock.symbol, stock.sector, stock.currency), trade.trade_type === "BUY" ? "Buy" : "Sell", trade.quantity, Number(price.toFixed(4)), currency].join(",");
     });
-    return ["Date,Symbol,Action,Quantity,Price,Currency", ...lines].join("\n");
+    const trades = inOrder(this.rawTrades.value);
+    if (!trades.some((trade) => trade.isHindsight)) return ["Date,Symbol,Action,Quantity,Price,Currency", ...lines].join("\n");
+    return ["Date,Symbol,Action,Quantity,Price,Currency,Entered later", ...lines.map((line, i) => `${line},${trades[i].isHindsight ? "yes" : ""}`)].join("\n");
   }
 
   /** The trades as they were made, for a file to be added to */
@@ -445,8 +456,8 @@ class StockStore {
     const kept = new Set(this.rawTrades.value);
     const trades = imported.map((trade): Trade => {
       if (adds && kept.has(trade)) return trade;
-      const { created_at, symbol, trade_type, quantity, price, usd, isTransfer } = trade;
-      return { id: crypto.randomUUID(), created_at, symbol, trade_type, quantity, price, usd, ...(isTransfer && { isTransfer }) };
+      const { created_at, symbol, trade_type, quantity, price, usd, isTransfer, isHindsight } = trade;
+      return { id: crypto.randomUUID(), created_at, symbol, trade_type, quantity, price, usd, ...(isTransfer && { isTransfer }), ...(isHindsight && { isHindsight }) };
     });
     const cash = adds ? this.startedWith.value : { amount: 0, currency: this.currency.value, isFunded: true };
     // The starter list is only an example, so it makes way for the real thing
@@ -616,7 +627,7 @@ class StockStore {
       if (error) return error.message;
       await this.loadAccountTrades();
     } else {
-      const trade = { id: crypto.randomUUID(), created_at: past ? `${past.date}T20:00:00.000Z` : new Date().toISOString(), ...order, usd: paid.usd, ...(reason && { reason }) };
+      const trade = { id: crypto.randomUUID(), created_at: past ? `${past.date}T20:00:00.000Z` : new Date().toISOString(), ...order, usd: paid.usd, ...(reason && { reason }), ...(past && isHindsight(past.date) && { isHindsight: true }) };
       const [adjusted] = this.inCurrency(this.home.value, adjustForSplits([trade], { [stock.symbol]: past?.splits ?? [] }));
       const problem = tradeProblem(this.homeTrades.value, adjusted, this.isFunded.value ? Infinity : this.homeStart.value, this.paidAtHome.value);
       if (problem) return problem;

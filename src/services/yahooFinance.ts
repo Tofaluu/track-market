@@ -297,11 +297,11 @@ export function appSymbol(yahooSymbol: string, isCanadian: boolean): string {
 }
 
 /** US and Canadian stocks and funds matching a name or symbol, or null when Yahoo can't be reached. */
-export async function searchListings(query: string): Promise<Listing[] | null> {
+export async function searchListings(query: string, allowsTypos = false): Promise<Listing[] | null> {
   // Yahoo writes share classes with a dash: BRK-B
   const asYahoo = query.trim().replace(/^([a-z]{1,4})\.([a-c])$/i, "$1-$2");
   const quotes = await fetchFirst<any[]>(
-    `/v1/finance/search?q=${encodeURIComponent(asYahoo)}&quotesCount=12&newsCount=0`,
+    `/v1/finance/search?q=${encodeURIComponent(asYahoo)}&quotesCount=12&newsCount=0${allowsTypos ? "&enableFuzzyQuery=true" : ""}`,
     5000,
     (body) => body?.quotes,
   );
@@ -315,7 +315,7 @@ export async function searchListings(query: string): Promise<Listing[] | null> {
         symbol: appSymbol(quote.symbol, isCanadian),
         // A Canadian receipt for a US share goes by the company's own name otherwise
         name: `${quote.longname ?? quote.shortname ?? quote.symbol}${/\bCDR\b/.test(quote.shortname ?? "") ? " (CDR)" : ""}`,
-        sector: isFund ? "ETF" : [quote.industryDisp, quote.sectorDisp].filter(Boolean).join(" · "),
+        sector: isFund ? "ETF" : [quote.industryDisp ?? quote.industry, quote.sectorDisp ?? quote.sector].filter(Boolean).join(" · "),
         exchange: quote.exchDisp ?? quote.exchange,
         currency: isCanadian ? ("CAD" as const) : ("USD" as const),
       };

@@ -199,7 +199,9 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
   const unusual = rows.filter((row) => row.worth > 0 && row.latest.date === dates[last] && row.latest.strays >= 2).slice(0, 3);
   const isWhole = startIndex < 0 && endIndex === last;
   // Any record has a lucky stretch in it, so a stretch someone chose says nothing about luck
-  const verdict = isWhole && last >= MONTH_DAYS ? judge(rows.flatMap((row) => row.bets)) : null;
+  // Nor does one picked by someone who could already see how it turned out
+  const isHindsight = store.trades.value.some((trade) => trade.isHindsight);
+  const verdict = isWhole && !isHindsight && last >= MONTH_DAYS ? judge(rows.flatMap((row) => row.bets)) : null;
   // The odds are for the average day. Big swings can still leave the total on the other side of zero.
   const agrees = verdict !== null && verdict.isAhead === parts.own > 0;
   const isClear = verdict !== null && verdict.isClear && agrees;
@@ -222,7 +224,7 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
   const spare = isWhole ? idle[last] : 0;
   const hasSpare = spare >= invested * 0.02;
   const facts = [
-    hasSpare && `That compares the ${formatMoney(invested - spare)} you’ve used, and leaves out the ${formatMoney(spare)} you never spent.`,
+    hasSpare && `The comparison with ${yardstickName.replace(".TO", "")} covers the ${formatMoney(invested - spare)} you’ve used, and leaves out the ${formatMoney(spare)} you never spent.`,
     isWhole && store.isFunded.value && payments.length > 1 && `You put in ${formatMoney(invested)} in all.`,
     yearly !== null && `That’s ${formatPart(yearly)} a year on the money you ${hasSpare ? "used" : "put in"}${yearlyInFund === null ? "" : `, against ${formatPart(yearlyInFund)} in ${yardstickName.replace(".TO", "")}`}.`,
     dividends >= 1 && `Includes ${formatMoney(dividends)} in dividends${spunOff ? " and spin-offs" : ""}.`,
@@ -269,7 +271,7 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
       {store.isSample.value && (
         <div class="mb-6 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg border border-line bg-surface px-4 py-2.5">
           <p class="text-sm text-ink-muted">
-            <span class="font-medium text-ink">Was it your stock, or the whole market?</span> This sample portfolio was bought at real prices on {dayLabel(dates[0])}.
+            <span class="block text-lg font-semibold tracking-[-0.01em] text-ink">Was it your stock, or the whole market?</span> This sample portfolio was bought at real prices on {dayLabel(dates[0])}.
           </p>
           <div class="flex gap-2">
             <button type="button" onClick={() => store.startFresh()} class={`${btn.ghost} ${size.sm}`}>
@@ -322,10 +324,10 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
             {isWhole && !contrast && gaps.length > 1 && gaps[0].gap >= 1 && gaps[gaps.length - 1].gap <= -1 && ` ${companyName(gaps[0].stock.name)} beat it by ${dollars(gaps[0].gap)}, and ${companyName(gaps[gaps.length - 1].stock.name)} fell ${dollars(gaps[gaps.length - 1].gap)} behind it.`}
           </p>
         )}
-        {facts.length > 0 && <p class="mt-1 text-sm text-ink-muted">{facts.join(" ")}</p>}
         <div class="mt-5">
           <Breakdown rows={shownParts} total={totalOf(parts)} format={signed} />
         </div>
+        {facts.length > 0 && <p class="mt-4 text-sm text-ink-muted">{facts.join(" ")}</p>}
         {dates.length > 2 && (
           <div class="mt-6">
             <PortfolioChart
@@ -373,6 +375,11 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
       )}
 
       <RandomPickers moves={moves}>
+        {isHindsight && (
+          <p class="mt-1 max-w-prose text-sm leading-relaxed text-ink-muted">
+            <strong class="font-semibold text-ink">Can’t say: some of these were picked in hindsight.</strong> You entered trades more than a week after their dates, when you could see how they turned out. Only trades made at the time, or imported from a broker, can be judged.
+          </p>
+        )}
         {verdict !== null && Math.abs(parts.own) >= 1 && (
           <p class="mt-1 max-w-prose text-sm leading-relaxed text-ink-muted">
             <strong class="font-semibold text-ink">

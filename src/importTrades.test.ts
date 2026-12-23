@@ -324,3 +324,10 @@ it("looks up companies when a file lists names instead of letters", async () => 
   const { trades } = await buildTrades(rows, new Date("2026-01-05"));
   expect(trades).toMatchObject([{ symbol: "BNS", trade_type: "BUY", quantity: 10, currency: "CAD" }]);
 });
+
+it("reads Wealthsimple's monthly statement", () => {
+  const { rows } = readTrades(
+    'date,transaction,description,amount,balance,currency\n2025-03-01,CONT,Contribution (executed at 2025-03-01),1000,1000,CAD\n2025-03-05,BUY,"XEQT - iShares Core Equity ETF Portfolio: Bought 10.5000 shares (executed at 2025-03-04)",-341.25,658.75,CAD\n2025-04-02,DIV,"XEQT - iShares Core Equity ETF Portfolio: Cash dividend distribution",2.10,660.85,CAD',
+  );
+  expect(rows).toMatchObject([{ date: "2025-03-04", symbol: "XEQT", trade_type: "BUY", quantity: 10.5, price: 32.5, currency: "CAD" }]);
+});

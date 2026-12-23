@@ -9,6 +9,7 @@ import { Dialog, DialogHeader } from "./Dialog";
 import { dayLabel } from "./PortfolioChart";
 import { TradeEffect } from "./TradeEffect";
 import { shareCount } from "./TradeHistory";
+import { isHindsight } from "../ledger";
 import { btn, input, segment, segmented, size } from "./ui";
 
 type TradeModalProps = {
@@ -132,11 +133,7 @@ function TradeDialog({ stock, onClose }: { stock: Stock; onClose: () => void }) 
         </div>
         <p id="trade-limit" class="-mt-3 text-xs text-ink-subtle">
           {isPast
-            ? pastFound && pastFound.date !== date
-              ? `Markets were closed, so this uses the ${dayLabel(pastFound.date)} close.`
-              : grew !== 1
-                ? `The price is that day’s close. The stock has split since, so 1 share then is ${shareCount(grew)} now.`
-                : "The price is that day’s close."
+            ? `${pastFound && pastFound.date !== date ? `Markets were closed, so this uses the ${dayLabel(pastFound.date)} close.` : "The price is that day’s close."}${grew !== 1 ? ` The stock has split since, so 1 share then is ${shareCount(grew)} now.` : ""}`
             : !store.isMarketOpen.value
               ? "Markets are closed, so this uses the latest price."
             : addsMoney
@@ -189,7 +186,7 @@ function TradeDialog({ stock, onClose }: { stock: Stock; onClose: () => void }) 
               onInput={(e) => setReason((e.target as HTMLInputElement).value)}
               class={`${input} h-9 w-full`}
             />
-            <p id="reason-hint" class="text-xs text-ink-subtle">Your trades will show if the company proved you right, leaving out its market and sector.</p>
+            <p id="reason-hint" class="text-xs text-ink-subtle">{isPast && isHindsight(date) ? "You already know how this turned out, so it won’t be scored." : "Your trades will show if the company proved you right, leaving out its market and sector."}</p>
           </div>
         )}
 

@@ -385,3 +385,12 @@ export function judge(days: Pick<HoldingDay, "date" | "own" | "isSplit">[]): Ver
   for (let more = 0.25; yearsToTell === null && more <= MOST_YEARS; more += 0.25) if (isClearAfter(1 + more / soFar)) yearsToTell = more;
   return { isAhead: total > 0, chance: tailOf(Math.abs(total) / Math.sqrt(variance)), isClear, yearsToTell };
 }
+
+/** How far a company would have to beat its market and sector in a year before luck stopped being a fair answer, from its own daily moves. */
+export function hurdleOf(moves: number[]): number | null {
+  if (moves.length < 100) return null;
+  const variance = (moves.reduce((sum, move) => sum + move ** 2, 0) / moves.length) * DAYS_A_YEAR;
+  const prior = variance / 9;
+  const spread = variance + prior;
+  return Math.sqrt(2 * spread * (CLEAR + Math.log(spread / prior) / 2));
+}

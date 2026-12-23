@@ -19,6 +19,8 @@ export type ImportRow = {
   isTransfer?: boolean;
   /** Given by an employer, or handed out in a merger or spin-off, rather than bought */
   isGrant?: boolean;
+  /** TrackMarket's own file marks trades that were entered long after their dates */
+  isHindsight?: boolean;
   /** What the file calls it, when it lists names instead of letters */
   company?: string;
 };
@@ -129,8 +131,24 @@ function missingColumn(cells: string[][]): string {
 
 /** Picks the trades out of a broker's file. Throws a readable message when it isn't one. */
 /** `readsDayFirst` settles dates like 04/03/2025 when nothing else in the file does. */
+/** Wealthsimple's monthly statement keeps the stock and the shares inside a sentence: "NVDA - NVIDIA Corp: Bought 2.0000 shares (executed at 2025-03-04)". */
+const SENTENCE = /^([A-Z][A-Z0-9.-]{0,9}) - .*?: (Bought|Sold) ([\d,.]+) shares?\b(?:.*?executed at (\d{4}-\d\d-\d\d))?/i;
+function fromSentences(cells: string[][]): string[][] {
+  const headerAt = cells.findIndex((row) => ["date", "description", "amount"].every((name) => row.some((cell) => squash(cell) === name)));
+  const header = cells[headerAt]?.map(squash) ?? [];
+  if (headerAt < 0 || header.includes("symbol") || header.includes("quantity")) return cells;
+  const [date, description, amount, currency] = ["date", "description", "amount", "currency"].map((name) => header.indexOf(name));
+  const trades = cells.slice(headerAt + 1).map((row) => ({ row, found: SENTENCE.exec(row[description] ?? "") }));
+  if (!trades.some(({ found }) => found)) return cells;
+  return [
+    ["Date", "Symbol", "Action", "Quantity", "Amount", "Currency"],
+    ...trades.map(({ row, found }) => (found ? [found[4] ?? row[date], found[1], found[2], found[3], row[amount] ?? "", row[currency] ?? ""] : [row[date] ?? "", "", row[description] ?? "", "", "", ""])),
+  ];
+}
+
 export function readTrades(text: string, readsDayFirst = false): { rows: ImportRow[]; ignored: number; shorts: number; foreign: string[]; unread: string[]; unclearDate?: string } {
-  const { rows: cells, separator } = cellsOf(text.replace(/^\uFEFF/, ""));
+  const { rows: table, separator } = cellsOf(text.replace(/^\uFEFF/, ""));
+  const cells = fromSentences(table);
   const find = (header: string[], column: Column) => {
     const names = header.map(squash);
     return COLUMNS[column].map((name) => names.indexOf(squash(name))).find((at) => at >= 0) ?? -1;
@@ -246,6 +264,7 @@ export function readTrades(text: string, readsDayFirst = false): { rows: ImportR
         currency: isDollars ? "USD" : currency,
         ...(fee > 0 && { fee }),
         ...(company && { company }),
+        ...(header.some((name, i) => squash(name) === squash("Entered later") && /^yes$/i.test(row[i] ?? "")) && { isHindsight: true }),
       },
     ];
   });
@@ -349,14 +368,25 @@ function candidatesFor({ symbol, currency }: ImportRow): Candidate[] {
 /** Words that say what kind of share it is, not whose */
 const SHARE_WORDS = /\b(class [a-z]|cl-? ?[a-z]|com(mon)?( (stock|shares?))?|ordinary|ord|sub(ordinate)?( vtg| voting)?|sv|mv|shs|shares|units?|new|inc|corp(oration)?|ltd|limited|co|plc|adr|n\/a)\b\.?/gi;
 
+/** How statements shorten company names, which Yahoo's search doesn't follow */
+const SHORTENED: Record<string, string> = {
+  CDN: "Canadian", NATL: "National", INTL: "International", RES: "Resources", RLWY: "Railway", RY: "Railway", BK: "Bank", FINL: "Financial", GRP: "Group", HLDGS: "Holdings", HLDG: "Holding", AMER: "America",
+  COMMS: "Communications", PIPELN: "Pipeline", UTD: "United", SVCS: "Services", SVC: "Service", PPTYS: "Properties", MTRS: "Motors", MTR: "Motor", ENGY: "Energy", PWR: "Power", LABS: "Laboratories", PHARMA: "Pharmaceuticals", INDS: "Industries", MGMT: "Management", TR: "Trust",
+};
+const inFull = (name: string) => name.split(" ").map((word) => SHORTENED[word.toUpperCase()] ?? word).join(" ");
+
 /** The letters a company trades under, from what a file calls it. Marked with its exchange when the name only fits one. */
 async function lettersOf(company: string, currency?: Currency): Promise<string | null> {
   const name = company.split(/ {2,}| - |\bWE ACTED\b|\bAS (AGENT|PRINCIPAL)\b|\bUNSOLICITED\b/i)[0].replace(SHARE_WORDS, " ").replace(/[^\p{L}\p{N}& ]/gu, " ").replace(/\s+/g, " ").trim();
-  const words = name.split(" ");
+  const full = inFull(name);
+  const words = full.split(" ");
   const first = words[0]?.toLowerCase();
   if (!first) return null;
-  for (const query of new Set([name, words.slice(0, 3).join(" "), words.slice(0, 2).join(" ")])) {
-    const alike = ((await searchListings(query)) ?? []).filter((listing) => listing.name.toLowerCase().includes(first));
+  for (const query of new Set([full, words.slice(0, 3).join(" "), words.slice(0, 2).join(" ")])) {
+    const named = ((await searchListings(query)) ?? []).filter((listing) => listing.name.toLowerCase().includes(first));
+    // Funds that hold a single company carry its name too
+    const companies = /\b(ETF|FUND|INDEX|PORTFOLIO)\b/i.test(company) ? [] : named.filter((listing) => listing.sector !== "ETF");
+    const alike = companies.length > 0 ? companies : named;
     const [american, canadian] = (["USD", "CAD"] as const).map((money) => alike.find((listing) => listing.currency === money));
     const best = currency === "USD" ? american : currency === "CAD" ? (canadian ?? american) : (canadian ?? american);
     if (!best) continue;
@@ -520,6 +550,7 @@ export async function buildTrades(rows: ImportRow[], now = new Date()): Promise<
           quantity: row.quantity * grew,
           ...inBoth(paid + ((row.trade_type === "BUY" ? 1 : -1) * (isOld ? 0 : (row.fee ?? 0))) / row.quantity, currency, rateOn(close.date)),
           ...(row.isTransfer && { isTransfer: true }),
+          ...(row.isHindsight && { isHindsight: true }),
           paid,
           currency,
           warning,

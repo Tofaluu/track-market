@@ -9,7 +9,7 @@ export function HowItWorks({ showsLuck = false }: { showsLuck?: boolean }) {
           <strong class="font-medium text-ink-soft">The company itself</strong> is what’s left.
         </p>
         <p>
-          “Usually” is measured over the year of trading before each day. It shows what the stock moved with, not proof of why. A stock’s page follows its price; your portfolio counts dividends too. A new listing needs about six months of prices before its moves can be split. Tested on 76 companies, it accounts for 43% of the typical one’s daily movement; subtracting the index accounts for 11%.{" "}
+          “Usually” is measured over the year of trading before each day. It shows what the stock moved with, not proof of why. A stock’s page follows its price; your portfolio counts dividends too. A new listing needs about six months of prices before its moves can be split. Tested on 76 companies, it accounts for 44.2% of the typical one’s daily movement; subtracting the index accounts for 11.5%.{" "}
           <a href="https://github.com/Tofaluu/track-market/blob/main/docs/attribution.md" target="_blank" rel="noreferrer" class="text-ink-soft underline decoration-ink-faint underline-offset-[3px] hover:text-ink">
             The method and how well it holds up
           </a>
