@@ -69,7 +69,7 @@ const BY_HAND = new Map<string, Benchmark>(
       [SOFTWARE, "MSFT PLTR CRM ORCL IBM ADBE NOW SNOW PANW CRWD"],
       [TECH, "AAPL CSCO"],
       [MEDIA, "GOOGL META NFLX SPOT DIS RBLX"],
-      [CONSUMER, "AMZN TSLA ABNB HD NKE SBUX MCD LULU GME RIVN BABA"],
+      [CONSUMER, "AMZN TSLA ABNB HD NKE SBUX MCD LULU GME RIVN"],
       [STAPLES, "WMT COST KO PEP PG"],
       [FINANCE, "JPM BAC V MA GS MS BLK PYPL HOOD BAM SOFI"],
       [BITCOIN, "MSTR COIN"],
@@ -81,6 +81,24 @@ const BY_HAND = new Map<string, Benchmark>(
       [CANADIAN_ENERGY, "ENB"],
       [CANADIAN_INDUSTRY, "CNR CP"],
       [CANADIAN_STAPLES, "ATD"],
+    ] as const
+  ).flatMap(([fund, symbols]) => symbols.split(" ").map((symbol) => [symbol, fund] as const)),
+);
+
+/**
+ * Foreign companies listed in New York that follow their home market, or their own industry worldwide, far more than the
+ * matching US sector. The rest keep the US one: drug and oil companies move with it wherever they're from.
+ */
+const ABROAD = new Map<string, Benchmark>(
+  (
+    [
+      [{ symbol: "KWEB", name: "Chinese internet stocks" }, "BABA PDD JD BIDU NTES TCOM BILI TME BEKE FUTU VIPS EDU TCEHY"],
+      [{ symbol: "FXI", name: "Chinese stocks" }, "NIO LI XPEV YUMC"],
+      [{ symbol: "EWZ", name: "Brazilian stocks" }, "VALE PBR ITUB BBD NU ABEV GGB"],
+      [{ symbol: "INDA", name: "Indian stocks" }, "HDB IBN"],
+      [{ symbol: "EWJ", name: "Japanese stocks" }, "MUFG SMFG MFG NMR"],
+      [{ symbol: "EUFN", name: "European financial stocks" }, "HSBC BCS UBS SAN ING"],
+      [{ symbol: "PICK", name: "Mining stocks worldwide" }, "BHP RIO"],
     ] as const
   ).flatMap(([fund, symbols]) => symbols.split(" ").map((symbol) => [symbol, fund] as const)),
 );
@@ -119,7 +137,8 @@ export function benchmarksFor(stock: Pick<Stock, "symbol" | "name" | "sector" | 
   const isCanadian = tradesInCanada(stock);
   // Yahoo's wording is "Industry · Sector"
   const [industry, sector] = stock.sector.split(" · ");
-  const fund = sector ? (industryFund(industry, isCanadian) ?? (isCanadian ? CANADIAN_SECTORS : US_SECTORS)[sector]) : BY_HAND.get(stock.symbol);
+  const abroad = isCanadian ? undefined : ABROAD.get(stock.symbol.replace(/\.(TO|NE|US)$/, ""));
+  const fund = abroad ?? (sector ? (industryFund(industry, isCanadian) ?? (isCanadian ? CANADIAN_SECTORS : US_SECTORS)[sector]) : BY_HAND.get(stock.symbol));
   return { market: isCanadian ? CANADIAN_MARKET : US_MARKET, sector: fund };
 }
 

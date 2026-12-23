@@ -14,7 +14,7 @@ export type Said = { headline: string; cause?: Cause };
 export const formatPart = (part: number) => `${part >= 0 ? "+" : "−"}${Math.abs(part * 100).toFixed(1)}%`;
 
 /** Names are written to start a row; mid-sentence only proper nouns keep their capital. */
-export const midSentence = (name: string) => (/^The |^(?!Canadian).* (stocks|miners)$/.test(name) ? name[0].toLowerCase() + name.slice(1) : name);
+export const midSentence = (name: string) => (/^The |^(?!Canadian|Chinese|Brazilian|Indian|Japanese|European).* (stocks|miners)$/.test(name) ? name[0].toLowerCase() + name.slice(1) : name);
 
 /** The part behind at least half of a move, or null when there isn't one or another did about as much. */
 export function mainCause<T extends { size: number }>(parts: T[], direction: number): T | null {
@@ -31,7 +31,9 @@ export function tugOfWar(parts: { size: number; text: string }[], direction: num
   const pushes = parts.map(({ size, text }) => ({ push: size * direction, text })).sort((a, b) => b.push - a.push);
   const [first, last] = [pushes[0], pushes[pushes.length - 1]];
   if (!(first.push > 0) || -last.push < first.push / 2) return null;
-  const start = first.text[0].toUpperCase() + first.text.slice(1);
+  // Two that pushed about as hard both get the credit
+  const names = pushes[1].push >= 0.75 * first.push ? `${first.text} and ${pushes[1].text}` : first.text;
+  const start = names[0].toUpperCase() + names.slice(1);
   return direction > 0 ? `${start} lifted it, but ${last.text} held it back.` : `${start} pulled it down, but ${last.text} held it up.`;
 }
 

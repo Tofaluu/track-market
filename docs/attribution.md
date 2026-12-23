@@ -10,13 +10,13 @@ TrackMarket splits a stock's move into three parts that add up to the whole:
 
 ## Does it hold up?
 
-`npx vite-node scripts/check-attribution.ts` runs it on every company in the built-in directory, using about 18 months of daily prices. On December 23, 2026 (76 companies, 28,890 days):
+`npx vite-node scripts/check-attribution.ts` runs it on every company in the built-in directory, using about 18 months of daily prices. On December 23, 2026 (76 companies, 28,966 days):
 
 | Method | Daily movement explained (middle company) |
 | --- | --- |
 | Subtract the index from the stock | 11.5% |
 | Market part | 12.9% |
-| Market and sector parts | 43.2% |
+| Market and sector parts | 44.2% |
 
 Adding the sector helped 73 of the 76. It works best where a sector really moves together (ExxonMobil 83%, though see below) and barely at all for companies that go their own way (Spotify 8%, GameStop 1%).
 
@@ -24,7 +24,7 @@ A company's own part counts as "bigger than usual" past 2 standard deviations an
 
 ## Is the sector fund cheating?
 
-Partly. ExxonMobil is a large share of the energy fund it's compared with, so the fund already contains some of ExxonMobil's own news. The script repeats the check with each sector stood in for by the average of the *other* companies in it, for the 64 companies with at least three:
+Partly. ExxonMobil is a large share of the energy fund it's compared with, so the fund already contains some of ExxonMobil's own news. The script repeats the check with each sector stood in for by the average of the *other* companies in it, for the 63 companies with at least three:
 
 | | Sector fund | Average of the others |
 | --- | --- | --- |
@@ -53,12 +53,12 @@ If it's right, blind picks should come out rarer than 5% about 5% of the time. T
 
 | Picked blindly | Stretch | Called under 5% | Under 20% | Under 50% |
 | --- | --- | --- | --- | --- |
-| 1 company | 126 days | 5.8% | 20.2% | 50.4% |
-| 6 companies | 63 days | 4.8% | 21.1% | 52.8% |
-| 6 companies | 126 days | 5.1% | 20.9% | 50.9% |
-| 6 companies | 250 days | 3.9% | 21.2% | 51.3% |
-| 6 in one sector | 63 days | 8.5% | 26.3% | 58.0% |
-| 6 in one sector | 126 days | 7.2% | 27.2% | 53.5% |
+| 1 company | 126 days | 5.8% | 20.3% | 50.3% |
+| 6 companies | 63 days | 4.7% | 20.8% | 52.3% |
+| 6 companies | 126 days | 5.4% | 21.6% | 51.2% |
+| 6 companies | 250 days | 4.4% | 21.2% | 51.4% |
+| 6 in one sector | 63 days | 8.6% | 26.6% | 56.8% |
+| 6 in one sector | 126 days | 6.8% | 24.1% | 49.6% |
 
 It holds for ordinary portfolios. For one crowded into a single sector it's too quick to call a result unusual. All the picks share the same 18 months, so these are not 2,000 independent tests.
 
@@ -70,9 +70,9 @@ The script plays 400 blind pickers who check every day for a year:
 
 | Picked blindly | Ever under 5% | Ever told it's not luck |
 | --- | --- | --- |
-| 1 company | 28.2% | 2.3% |
-| 6 companies | 35.5% | 0.5% |
-| 6 in one sector | 47.3% | 0.8% |
+| 1 company | 30.0% | 2.5% |
+| 6 companies | 32.8% | 1.5% |
+| 6 in one sector | 46.0% | 0.5% |
 
 The bound assumes the size of the daily swings is known. The app estimates it from the same days, so the 5% is not a strict guarantee, which is why it's checked here.
 
@@ -94,7 +94,7 @@ It draws 1,000 times. Two companies can leave fewer ways to pick than that, so t
 
 ## Dividends and money put in
 
-The portfolio counts dividends, by Yahoo's ex-dividend dates and before tax. Each stock, its market and its sector are split with their dividends put back in, so a payout isn't mistaken for a bad day. They arrive as cash. A spin-off is treated as if its shares were sold for cash on the day, since Yahoo gives its value but not which company it was. The index fund it's compared with pays its dividends as cash too, so a portfolio holding only that fund comes out level with it. An account saved in the database pays no dividends, so it's compared without them.
+The portfolio counts dividends, by Yahoo's ex-dividend dates and before tax. Each stock, its market and its sector are split with their dividends put back in, so a payout isn't mistaken for a bad day. They arrive as cash. A spin-off is treated as if its shares were sold for cash on the day, since Yahoo gives its value but not which company it was. When an imported file lists the new shares, that cash buys them. The index fund it's compared with pays its dividends as cash too, so a portfolio holding only that fund comes out level with it. An account saved in the database pays no dividends, so it's compared without them.
 
 An imported file says what was bought, not when money was deposited. The app assumes money went in on the day the cash ran short, and that sales stayed as cash. Percentages are the gain over everything put in.
 
@@ -117,5 +117,6 @@ In that second account, each buy spends the same *share* of its cash as yours di
 - **New listings start unexplained.** A split needs about six months of prices, so what a stock did before that is shown as "Couldn't be split" and not credited to the company.
 - **Leaning funds aren't the market.** Funds of a whole market count as the market. Ones that lean one way, like the Nasdaq 100 or small companies, are split into the market and their own part.
 - **World funds hide some currency.** A fund like VT or XEQT holds stocks in dozens of currencies, and all of its movement counts as the market. Canadian funds holding only US stocks, like VFV, do have their US dollar part taken out, unless they hedge it.
+- **Foreign companies are only partly covered.** Large Chinese, Brazilian and Indian companies, and Japanese and European banks, are compared with a fund for their home market, and BHP and Rio Tinto with miners worldwide. Alibaba used to be compared with US consumer stocks, which explained 15% of its daily moves; Chinese internet stocks explain 65%, though Alibaba is a large part of that fund. The funds were picked by looking at the past year, so that gain is flattered. Other foreign companies keep the US sector, and when it explains under 20% the page says to take the split as rough.
 - **Some sectors have no fund.** Canadian telecoms are compared with the market alone, and the app says so. Canadian healthcare and consumer companies are compared with worldwide funds.
 - **Bitcoin stands in for a sector** for Coinbase and Strategy, because they follow it more closely than any fund of companies. Before 2024 there was no big Bitcoin fund, so Bitcoin's own price is used, which closes a few hours later than the stock market.

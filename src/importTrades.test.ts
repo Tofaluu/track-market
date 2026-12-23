@@ -289,11 +289,38 @@ it("finds a fee that only shows in the total", () => {
 
 it("keeps the currency of shares moved in, and says which column is missing", () => {
   expect(readTrades("Date,Symbol,Action,Quantity,Currency\n2025-03-04,T,TRANSFER_IN,300,CAD").rows[0]).toMatchObject({ isTransfer: true, currency: "CAD" });
-  expect(() => readTrades("Trade Date,Description,Action,Quantity,Price\n2025-03-04,ROYAL BANK,Buy,3,150")).toThrow("no Symbol column");
+  expect(() => readTrades("Trade Date,Action,Quantity,Price\n2025-03-04,Buy,3,150")).toThrow("no Symbol column");
 });
 
 it("leaves options out by name instead of reading them as shares", () => {
   const { rows, unread } = readTrades("Run Date,Action,Symbol,Quantity,Price\n03/03/2025,YOU BOUGHT OPENING TRANSACTION, -GM250321C50,5,1.2\n03/04/2025,YOU BOUGHT,KO,3,70");
   expect(rows.map((row) => row.symbol)).toEqual(["KO"]);
   expect(unread).toEqual(["5 GM options on 2025-03-03 (only shares are covered)"]);
+});
+
+it("doesn't mistake buying back a short for buying shares", () => {
+  const short = readTrades("Date,Symbol,Side,Quantity,Price\n2025-03-03,F,Short,50,10\n2025-03-10,F,Buy,50,9\n2025-03-12,KO,Buy,3,70");
+  expect(short.rows.map((row) => row.symbol)).toEqual(["KO"]);
+  expect(short.shorts).toBe(2);
+  // Ten more than were owed
+  expect(readTrades("Date,Symbol,Side,Quantity,Price\n2025-03-03,F,Sell Short,50,10\n2025-03-10,F,Buy,60,9").rows).toMatchObject([{ symbol: "F", quantity: 10 }]);
+});
+
+it("reads shares handed out in a merger or spin-off", () => {
+  const { rows } = readTrades("Date,Symbol,Action,Quantity\n2024-04-02,GEV,Spin-off,5\n2023-11-22,VMW,Stock Merger,-10");
+  expect(rows).toMatchObject([{ symbol: "GEV", trade_type: "BUY", quantity: 5, isGrant: true }]);
+});
+
+it("looks up companies when a file lists names instead of letters", async () => {
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+    if (String(url).includes("/search")) return new Response(JSON.stringify({ quotes: [{ symbol: "BNS.TO", exchange: "TOR", quoteType: "EQUITY", longname: "Bank of Nova Scotia" }, { symbol: "BNS", exchange: "NYQ", quoteType: "EQUITY", longname: "Bank of Nova Scotia" }] }));
+    const symbol = decodeURIComponent(String(url).split("/chart/")[1].split("?")[0]);
+    const timestamp = ["2025-01-06", "2025-03-04"].map((day) => Date.parse(`${day}T15:00:00Z`) / 1000);
+    const close = symbol === "USDCAD=X" ? [1.4, 1.4] : symbol === "BNS.TO" ? [170, 168] : [121, 120];
+    const meta = { regularMarketPrice: close[1], regularMarketTime: timestamp[1], exchangeTimezoneName: "America/New_York" };
+    return new Response(JSON.stringify({ chart: { result: [{ meta, timestamp, indicators: { quote: [{ close }] } }] } }));
+  });
+  const { rows } = readTrades("Trade Date,Settle Date,Description,Action,Quantity,Price,Commission,Net Amount\n04 Mar 2025,06 Mar 2025,BANK OF NOVA SCOTIA,Buy,10,168.00,9.99,-1689.99");
+  const { trades } = await buildTrades(rows, new Date("2026-01-05"));
+  expect(trades).toMatchObject([{ symbol: "BNS", trade_type: "BUY", quantity: 10, currency: "CAD" }]);
 });

@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { isBroadFund } from "../benchmarks";
 import { companyName, formatPercentChange, formatPrice, formatSignedChange, formatVolume } from "../format";
-import { addUp, growthOf, standoutDays, type DaySplit } from "../attribution";
+import { fitOf, addUp, growthOf, standoutDays, type DaySplit } from "../attribution";
 import { fetchPriceChart, formatYahooSymbol, tradingDay, type ChartPoint, type PriceChart, type Timeframe } from "../services/yahooFinance";
 import { linkTo, store } from "../state";
 import type { Stock } from "../stocks";
@@ -377,7 +377,7 @@ export function ChartView({ stock }: ChartViewProps) {
     pct: baselinePrice > 0 ? ((price - baselinePrice) / baselinePrice) * 100 : 0,
   });
 
-  const move = split.status === "ready" && explainedDays.length > 0 ? { days: explainedDays, company: companyName(stock.name), benchmarks: split.benchmarks, when } : null;
+  const move = split.status === "ready" && explainedDays.length > 0 ? { days: explainedDays, company: companyName(stock.name), benchmarks: split.benchmarks, when, fit: fitOf(split.days) } : null;
   // On a normal day the headlines about a company are only noise
   const isNewsworthy = split.status === "too-new" || explainedDays.some((day) => Math.abs(day.own) >= 2 * day.usual);
 

@@ -38,3 +38,11 @@ it("treats a US fund listed in Toronto in US dollars like the one in Canadian do
   expect(isBroadFund({ symbol: "ZSP-U.TO", name: "BMO S&P 500", sector: "ETF" })).toBe(true);
   expect(stockFromSymbol("ZSP-U.TO").currency).toBe("USD");
 });
+
+it("compares foreign companies with what they really follow", () => {
+  expect(fundFor("BABA", "Internet Retail · Consumer Cyclical")).toBe("KWEB");
+  expect(benchmarksFor(stockFromSymbol("BABA"))?.sector?.symbol).toBe("KWEB");
+  expect(fundFor("AZN", "Drug Manufacturers—General · Healthcare")).toBe("XLV");
+  // The same letters in Toronto are another company
+  expect(fundFor("NU.TO", "Software—Application · Technology", "CAD")).toBe("XIT.TO");
+});

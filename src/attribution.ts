@@ -177,3 +177,15 @@ export function standoutDays(days: DaySplit[], limit = 5): DaySplit[] {
     .sort((a, b) => size(b) - size(a))
     .slice(0, limit);
 }
+
+/** How much of a stock's daily movement its market and sector explained over the last year of `days`, from 0 to 1. Each day was judged by the ones before it. */
+export function fitOf(days: DaySplit[]): number | null {
+  const year = days.slice(-250);
+  if (year.length < 60) return null;
+  const spread = (of: (day: DaySplit) => number) => {
+    const mean = year.reduce((sum, day) => sum + of(day), 0) / year.length;
+    return year.reduce((sum, day) => sum + (of(day) - mean) ** 2, 0);
+  };
+  const total = spread((day) => day.total);
+  return total > 0 ? Math.max(0, 1 - spread((day) => day.own) / total) : null;
+}

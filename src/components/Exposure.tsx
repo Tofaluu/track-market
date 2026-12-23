@@ -45,6 +45,9 @@ export function Exposure({ holdings }: { holdings: PortfolioMoves["holdings"] })
           </div>
         ))}
       </dl>
+      {sources.some((source) => source.share <= -0.01) && (
+        <p class="mt-3 text-xs text-ink-subtle">These can add up to more than 100%, because {sources.filter((source) => source.share <= -0.01).map((source) => (source.kind === "company" ? `${source.name} itself` : midSentence(source.name))).join(" and ")} usually moved the other way and took some off.</p>
+      )}
     </section>
   );
 }

@@ -50,3 +50,8 @@ it("says what pulled the other way when it pulled hard", () => {
   const benchmarks = { market: { symbol: "SPY", name: "The US market" }, sector: { symbol: "SMH", name: "Chip stocks" } };
   expect(explainMove(split, "Intel", benchmarks, "over the past 5 years").headline).toBe("Up 10.7% over the past 5 years. The US market lifted it, but Intel itself held it back.");
 });
+
+it("names both when two pushed about as hard against a third", () => {
+  const parts = { ...NO_PARTS, market: 2091, own: 2051, sector: -3400 };
+  expect(explainPortfolio(parts, 100_000, "today", (amount) => `$${amount}`).headline).toBe("Up $742 (0.7%) today. The market and your companies lifted it, but your sectors held it back.");
+});

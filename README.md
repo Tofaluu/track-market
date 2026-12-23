@@ -33,19 +33,19 @@ NVIDIA went up about 21-fold between 2018 and 2026, far ahead of other chip stoc
 
 ## Does the split hold up?
 
-Each day is judged only by the 250 trading days before it. Over 76 companies and 28,890 days:
+Each day is judged only by the 250 trading days before it. Over 76 companies and 28,966 days:
 
 | Method | Daily movement explained (middle company) |
 |---|---|
 | Subtract the index from the stock | 11.5% |
 | Market part | 12.9% |
-| **Market and sector parts** | **43.2%** |
+| **Market and sector parts** | **44.2%** |
 
 Big companies are part of their own sector fund, which flatters that last number. Comparing each company only with *other* companies in its sector gives 31% instead of 43%: still more than twice what the market explains alone. It does poorly for companies that go their own way (GameStop 1%).
 
 The luck figure is checked by picking stocks blindly, thousands of times. Results it calls rarer than 1 in 20 came up 4% to 6% of the time, as they should. For six stocks from a single sector it was as high as 9%, so it's a little too quick to see skill there.
 
-A figure like that still fools anyone who keeps looking: someone picking blindly and checking daily would see it dip under 5% at some point in a year 28% to 47% of the time. So the verdict uses a stricter bound that holds for every day at once, and wrongly called luck skill (or the lack of it) for 0.5% to 2.3% of them. [docs/attribution.md](docs/attribution.md) covers the method and what it can't tell you, and `npx vite-node scripts/check-attribution.ts` reruns the check on current prices.
+A figure like that still fools anyone who keeps looking: someone picking blindly and checking daily would see it dip under 5% at some point in a year 30% to 46% of the time. So the verdict uses a stricter bound that holds for every day at once, and wrongly called luck skill (or the lack of it) for 0.5% to 2.5% of them. [docs/attribution.md](docs/attribution.md) covers the method and what it can't tell you, and `npx vite-node scripts/check-attribution.ts` reruns the check on current prices.
 
 ## How it works
 

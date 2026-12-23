@@ -396,7 +396,7 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
         )}
         {store.missing.value.length > 0 && (
           <p class="mt-3 max-w-prose text-sm leading-relaxed text-ink-muted">
-            {store.missing.value.join(", ")} {store.missing.value.length === 1 ? "isn’t" : "aren’t"} counted, with no prices to go by. They may have been bought out, failed or changed their letters, so your real record could be better or worse.
+            {store.missing.value.join(", ")} {store.missing.value.length === 1 ? "isn’t" : "aren’t"} fully counted. Some of their trades had no price or no matching purchase to go by, so your real record could be better or worse.
           </p>
         )}
       </RandomPickers>

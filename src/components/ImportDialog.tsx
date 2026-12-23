@@ -20,6 +20,7 @@ export function ImportDialog() {
   const [problem, setProblem] = useState("");
   const [adds, setAdds] = useState(true);
   const [countsRepeats, setCountsRepeats] = useState(false);
+  const [hasNames, setHasNames] = useState(false);
   const [included, setIncluded] = useState<Set<string>>(new Set());
   const [found, setFound] = useState<(Imported & { ignored: number; shorts: number; dates?: { example: string; dayFirst: boolean } }) | null>(null);
   const close = () => (store.isImportOpen.value = false);
@@ -30,6 +31,7 @@ export function ImportDialog() {
     setProblem("");
     try {
       const { rows, ignored, shorts, foreign, unread, unclearDate } = readTrades(contents, dayFirst);
+      setHasNames(rows.some((row) => row.company));
       const built = await buildTrades(rows);
       setIncluded(new Set());
       setAdds(true);
@@ -56,7 +58,7 @@ export function ImportDialog() {
   const combined = combine(isAdding ? store.ownTrades.value : [], chosen, splits, countsRepeats);
   const endsWith = settle(adjustForSplits(combined.trades, splits)).positions.filter((position) => position.quantity > 1e-3);
   // A record without its failures looks better than it was, so these are remembered
-  const missing = [...new Set([...(found?.unpriced ?? []), ...(found?.trades ?? []).filter((trade) => trade.isFarOff && !included.has(trade.id)).map((trade) => trade.symbol)])];
+  const missing = [...new Set([...(found?.unpriced ?? []), ...(found?.trades ?? []).filter((trade) => trade.isFarOff && !included.has(trade.id)).map((trade) => trade.symbol), ...combined.unmatched])];
   const leftOut = [...(found?.skipped ?? []), ...combined.leftOut];
   // Repeats and sales of shares nobody bought are named below instead
   const used = new Set(combined.trades.map((trade) => trade.id));
@@ -99,6 +101,7 @@ export function ImportDialog() {
               </button>
             </p>
           )}
+          {hasNames && <p>This file lists names, not letters, so check that each one is the right stock.</p>}
           <div class={`max-h-60 overflow-y-auto rounded-lg border border-line ${listed.length === 0 ? "hidden" : ""}`}>
             <table class="w-full text-xs">
               <thead class="sr-only">

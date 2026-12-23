@@ -15,7 +15,10 @@ type Move = {
   benchmarks: Benchmarks;
   /** Finishes "Down 3.2%", as in "today" or "over the past month" */
   when: string;
+  /** How much of its daily movement the market and sector explain, from 0 to 1 */
+  fit?: number | null;
 };
+const POOR_FIT = 0.2;
 
 function read({ days, company, benchmarks, when }: Move) {
   const split = addUp(days);
@@ -46,6 +49,7 @@ export function MoveHeadline({ move, dividends = 0, newsLink, onCopyLink }: Head
       <p class="text-sm leading-relaxed text-ink-muted">
         {factors && `With only its market${sector ? " and sector" : ""}, it would have ${factors.market * factors.sector < 1 ? "fallen" : "risen"} ${Math.abs((factors.market * factors.sector - 1) * 100).toFixed(1)}%. `}
         {!factors && `${detail} `}
+        {move.fit != null && move.fit < POOR_FIT && `Its market${sector ? " and sector" : ""} explain${sector ? "" : "s"} ${move.fit < 0.01 ? "almost none" : `only ${Math.round(move.fit * 100)}%`} of its daily moves, so take this split as rough. `}
         {dividends >= 0.0005 && `Dividends added ${(dividends * 100).toFixed(1)}% on top. `}
         {newsLink && (
           <a href={newsLink} target="_blank" rel="noreferrer" class="whitespace-nowrap text-ink underline decoration-ink-faint underline-offset-[3px] hover:decoration-ink">
@@ -83,7 +87,7 @@ export function MoveParts({ move, children }: { move: Move; children?: Component
           ]}
         />
       </div>
-      <p class="mt-3 text-xs text-ink-subtle">{describeFollowing(split, company, benchmarks)} Compared with {[benchmarks.market.symbol, benchmarks.sector?.symbol].filter(Boolean).join(" and ")}.
+      <p class="mt-3 text-xs text-ink-subtle">{describeFollowing(split, company, benchmarks)}{move.fit != null && move.fit >= POOR_FIT && ` ${benchmarks.sector ? "The two explain" : "It explains"} about ${Math.round(move.fit * 100)}% of its daily moves over the past year.`} Compared with {[benchmarks.market.symbol, benchmarks.sector?.symbol].filter(Boolean).join(" and ")}.
         {!benchmarks.sector && !benchmarks.isForFund && ` There’s no fund for its sector, so anything the whole sector did counts as ${company} itself.`}
         {isBeforeFund && (sector.before ? ` Before ${sector.symbol} existed, with ${sector.before}.` : ` ${sector.symbol} is newer than that, so what the sector did before it counts as ${company} itself.`)}
         {factors && ` Over this long, the parts multiply: ${times(factors.market)}${sector ? ` × ${times(factors.sector)}` : ""} × ${times(factors.own)} = ${times(1 + split.total)}.`}
