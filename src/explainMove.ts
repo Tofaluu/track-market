@@ -58,7 +58,7 @@ export function explainMove(split: Explained, company: string, benchmarks: Bench
   const detail = loud
     ? `${ownPart} is ${strays >= 3 ? "far bigger than usual" : strays >= 2 ? "bigger than usual" : "within its normal range overall"}. Its most unusual day was ${dayName(loud.date)}: ${formatPart(loud.own)} on its own.`
     : strays >= 3
-      ? `${ownPart} is far bigger than usual, so look for company news.`
+      ? `${ownPart} is far bigger than usual, so look for ${benchmarks.isForFund ? "" : "company "}news.`
       : strays >= 2
         ? `${ownPart} is bigger than usual.`
         : `${ownPart} is within its normal range, so there may be no news behind it.`;

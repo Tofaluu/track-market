@@ -77,9 +77,9 @@ export function ImportDialog() {
         <div class="space-y-4 px-5 py-5 text-sm text-ink-muted">
           <p>
             <strong class="font-semibold text-ink">
-              {listed.length} {listed.length === 1 ? "trade" : "trades"} in {stockCount} {stockCount === 1 ? "stock" : "stocks"}.
+              {listed.length === 0 ? "Nothing new in that file." : `${listed.length} ${listed.length === 1 ? "trade" : "trades"} in ${stockCount} ${stockCount === 1 ? "stock" : "stocks"}.`}
             </strong>{" "}
-            {flagged.length > 0 ? `Check the ${flagged.length === 1 ? "one" : flagged.length} marked below first.` : leftOut.length > 0 ? "Some lines couldn’t be used, so check what was left out." : "Every price is close to what the stock traded at that day."}
+            {listed.length === 0 ? "" : flagged.length > 0 ? `Check the ${flagged.length === 1 ? "one" : flagged.length} marked below first.` : leftOut.length > 0 ? "Some lines couldn’t be used, so check what was left out." : "Every price is close to what the stock traded at that day."}
           </p>
           {canAdd && (
             <div class={`${segmented} w-full`} role="group" aria-label="What to do with these trades">
@@ -98,7 +98,7 @@ export function ImportDialog() {
               </button>
             </p>
           )}
-          <div class="max-h-60 overflow-y-auto rounded-lg border border-line">
+          <div class={`max-h-60 overflow-y-auto rounded-lg border border-line ${listed.length === 0 ? "hidden" : ""}`}>
             <table class="w-full text-xs">
               <thead class="sr-only">
                 <tr>

@@ -1,6 +1,6 @@
 // What a first-time visitor sees: a made-up portfolio, bought at the real prices of about six months ago.
 import { benchmarksFor } from "./benchmarks";
-import { roundPrice, type Trade } from "./ledger";
+import { type Trade } from "./ledger";
 import { fetchDailyCloses, formatYahooSymbol } from "./services/yahooFinance";
 import { lookup } from "./portfolioMove";
 import type { Currency } from "./stocks";
@@ -40,7 +40,7 @@ export async function buildSampleTrades(currency: Currency, now = new Date()): P
     const day = closes.find((close) => close.date >= since) ?? closes[closes.length - 1];
     const rate = lookup(usdToCad)(day.date);
     const isCad = stockFromSymbol(symbol).currency === "CAD";
-    const price = roundPrice(isCad ? day.close : day.close * rate);
+    const price = isCad ? day.close : day.close * rate;
     const usd = isCad ? day.close / rate : day.close;
     return {
       id: `sample-${trade_type === "SELL" ? "sold-" : ""}${symbol}`,

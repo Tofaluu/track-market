@@ -300,11 +300,11 @@ test("dragging across the portfolio's chart explains that stretch", async ({ pag
 
 test("dividends count, and trades can be saved to a file", async ({ page }) => {
   await openApp(page);
+  await page.getByRole("button", { name: "USD", exact: true }).click();
   await page.getByRole("button", { name: "Import my trades" }).click();
   await page.getByLabel("Trades as CSV").fill("Date,Symbol,Action,Quantity,Price,Currency\n2026-10-01,KO,Buy,100,95,USD");
   await page.getByRole("button", { name: "Read trades" }).click();
   await page.getByRole("button", { name: "Import", exact: true }).click();
-  await page.getByRole("button", { name: "USD", exact: true }).click();
   await page.getByRole("button", { name: "Since start" }).click();
   // 100 shares went from $95 to $101 and paid 50 cents each
   await expect(page.getByText(/^Up \$650\.00 \(6\.8%\)/)).toBeVisible();
@@ -357,4 +357,18 @@ test("a dialog taller than the screen scrolls to its buttons", async ({ page }) 
   await page.getByRole("button", { name: "Trade", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: /^Buy \d/ }).click();
   await expect(page.getByText(/^Bought/)).toBeVisible();
+});
+
+test("showing the account in the other currency only converts it", async ({ page }) => {
+  await openApp(page);
+  await page.getByRole("button", { name: "Import my trades" }).click();
+  await page.getByLabel("Trades as CSV").fill("Date,Symbol,Action,Quantity,Currency\n2026-03-04,KO,Buy,100,USD\n2026-09-02,KO,Sell,60,USD\n2026-10-01,RY,Buy,3,CAD");
+  await page.getByRole("button", { name: "Read trades" }).click();
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  const worth = async () => Number((await page.getByRole("heading", { name: "Your portfolio" }).locator("xpath=following-sibling::div").innerText()).replace(/[$,]/g, ""));
+  await page.getByRole("button", { name: "CAD", exact: true }).click();
+  await expect(page.getByRole("row", { name: /KO/ })).toBeVisible();
+  const cad = await worth();
+  await page.getByRole("button", { name: "USD", exact: true }).click();
+  await expect.poll(async () => Math.abs((await worth()) - cad / 1.4)).toBeLessThan(0.02);
 });

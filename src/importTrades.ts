@@ -193,7 +193,10 @@ export function readTrades(text: string, readsDayFirst = false): { rows: ImportR
     if (isTransfer) return [{ date, symbol, trade_type, quantity, isTransfer }];
     if (isGrant) return [{ date, symbol, trade_type, quantity, isGrant }];
     // A price worked out from the total has the fee in it already
-    const fee = price > 0 ? feeColumns.reduce((sum, i) => sum + Math.abs(numberIn(row[i], separator === ";") || 0), 0) : 0;
+    const listedFee = price > 0 ? feeColumns.reduce((sum, i) => sum + Math.abs(numberIn(row[i], separator === ";") || 0), 0) : 0;
+    // Some brokers only show the fee by adding it to the total. A total far off is in another currency.
+    const hidden = (amount - quantity * price) * (trade_type === "BUY" ? 1 : -1);
+    const fee = listedFee === 0 && price > 0 && amount > 0 && hidden >= 0.01 && hidden <= 30 && hidden <= amount * 0.15 ? hidden : listedFee;
     if (actionColumns.some((at) => CANCEL.test(row[at] ?? ""))) {
       cancelled.push({ date, symbol: isDollars ? "DLR.TO" : symbol, trade_type, quantity });
       return [];
@@ -243,7 +246,7 @@ export async function pastPrice(symbol: string, date: string, currency?: string)
 }
 
 const inBoth = (price: number, currency: Currency, usdToCad: number) =>
-  currency === "USD" ? { price: roundPrice(price * usdToCad), usd: price } : { price: roundPrice(price), usd: price / usdToCad };
+  currency === "USD" ? { price: price * usdToCad, usd: price } : { price: roundPrice(price), usd: price / usdToCad };
 
 /** `warning` marks a row worth a second look before importing it. */
 export type ImportedTrade = Trade & { currency: Currency; paid: number; warning?: string; /** So far from the day's price that it may be another company */ isFarOff?: boolean };
@@ -261,7 +264,12 @@ const RENAMED: Record<string, [symbol: string, on: string]> = {
   FI: ["FISV", "2025-11-11"], ABC: ["COR", "2023-08-30"], NLOK: ["GEN", "2022-11-08"], WLTW: ["WTW", "2022-01-10"], SPLG: ["SPYM", "2025-10-31"], MMC: ["MRSH", "2026-01-14"], AMRK: ["GOLD", "2025-12-02"], GOLD: ["B", "2025-05-09"], BLL: ["BALL", "2022-05-10"], PKI: ["RVTY", "2023-05-16"],
   GPS: ["GAP", "2024-08-22"], FLT: ["CPAY", "2024-03-25"],
 };
+/** The same, for companies whose letters changed in Toronto too */
+const RENAMED_BOTH: Record<string, [symbol: string, on: string]> = { "BAM.A": ["BN", "2022-12-12"], BAM: ["BN", "2022-12-12"], SNC: ["ATRL", "2023-09-18"], VRX: ["BHC", "2018-07-16"] };
 const nowCalled = (row: ImportRow): ImportRow => {
+  const exchange = /\.TO$/.exec(row.symbol)?.[0] ?? "";
+  const [both, since] = RENAMED_BOTH[row.symbol.slice(0, row.symbol.length - exchange.length).replace("-", ".")] ?? [];
+  if (both && since && row.date < since) return { ...row, symbol: both + exchange };
   const [symbol, on] = RENAMED[row.symbol] ?? [];
   return symbol && on && row.date < on && row.currency !== "CAD" ? { ...row, symbol } : row;
 };

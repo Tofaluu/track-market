@@ -4,7 +4,7 @@ import { explainPortfolio, formatPart } from "../explainMove";
 import { companyName, formatMoney } from "../format";
 import { dayOfTrade } from "../ledger";
 import { portfolioMoves, refreshPortfolio, type PortfolioMoves } from "../portfolio";
-import { addParts, judge, MOST_YEARS, totalOf } from "../portfolioMove";
+import { addParts, judge, MOST_YEARS, totalOf, NO_PARTS, yearlyReturn } from "../portfolioMove";
 import { formatYahooSymbol, tradingDay } from "../services/yahooFinance";
 import { store } from "../state";
 import { Breakdown, Headline, type BreakdownRow } from "./Breakdown";
@@ -132,7 +132,7 @@ export function focusSearch() {
 function Portfolio({ moves }: { moves: PortfolioMoves }) {
   const period = chosenPeriod.value ?? "all";
   const detail = chosenDetail.value;
-  const { dates, values, deposits, yardstick, yardstickName, holdings } = moves;
+  const { dates, values, deposits, cashMoves, againstFund, yardstick, yardstickName, holdings } = moves;
 
   const last = dates.length - 1;
   const range = chosenRange.value?.start === dates[0] ? chosenRange.value : null;
@@ -164,7 +164,8 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
     })
     .filter((row) => row.worth > 0 || Math.abs(row.total) > 0.005)
     .sort((a, b) => Math.abs(b.total) - Math.abs(a.total));
-  const parts = addParts(rows.map((row) => row.parts));
+  const cashPart = cashMoves.slice(startIndex + 1, endIndex + 1).reduce((sum, amount) => sum + amount, 0);
+  const parts = addParts([...rows.map((row) => row.parts), { ...NO_PARTS, currency: cashPart }]);
 
   const isToday = dates[last] === tradingDay(Date.now() / 1000);
   const when = isRange ? `from ${dayLabel(dates[startIndex])} to ${dayLabel(endDate)}` : period === "day" ? (isToday ? "today" : `on ${dayLabel(dates[last])}`) : period === "month" ? "over the past month" : `since ${dayLabel(dates[0])}`;
@@ -202,6 +203,16 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
       : undefined;
   const spunOff = holdings.some((holding) => holding.hasSpinOff);
   const dividends = rows.reduce((sum, row) => sum + row.days.reduce((paid, day) => paid + day.dividends, 0), 0);
+  const payments = [{ date: dates[0], amount: start }, ...deposits.map((amount, i) => ({ date: dates[i], amount }))].filter(({ amount }) => amount > 0);
+  const made = isWhole ? yearlyReturn(payments, { date: endDate, amount: values[last] }) : null;
+  const yearly = made !== null && Math.abs(made) >= 0.0005 ? made : null;
+  const yearlyInFund = yearly !== null && yardstick.length > 0 ? yearlyReturn(payments, { date: endDate, amount: yardstick[last] }) : null;
+  const facts = [
+    isWhole && store.isFunded.value && payments.length > 1 && `You put in ${formatMoney(invested)} in all.`,
+    yearly !== null && `That’s ${formatPart(yearly)} a year on the money while it was in${yearlyInFund === null ? "" : `, against ${formatPart(yearlyInFund)} in ${yardstickName.replace(".TO", "")}`}.`,
+    dividends >= 1 && `Includes ${formatMoney(dividends)} in dividends${spunOff ? " and spin-offs" : ""}.`,
+  ].filter(Boolean);
+  const gaps = [...againstFund].sort((a, b) => b.gap - a.gap);
   const chartFrom = period === "month" && !isRange ? Math.max(0, startIndex) : 0;
 
   const downloadTrades = () => {
@@ -290,9 +301,10 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
         {versus !== null && Math.abs(versus) >= 1 && (
           <p class="mt-3 text-sm text-ink-muted">
             {Math.abs(versus) < invested * 0.001 ? "Level with" : `${formatMoney(Math.abs(versus))} ${versus > 0 ? "better" : "worse"} than`} the same money in {yardstickName}, one fund that holds the whole world’s stocks.
-            {dividends >= 1 && ` Includes ${formatMoney(dividends)} in dividends${spunOff ? " and spin-offs" : ""}.`}
+            {isWhole && !contrast && gaps.length > 1 && gaps[0].gap >= 1 && gaps[gaps.length - 1].gap <= -1 && ` ${companyName(gaps[0].stock.name)} beat it by ${dollars(gaps[0].gap)}, and ${companyName(gaps[gaps.length - 1].stock.name)} fell ${dollars(gaps[gaps.length - 1].gap)} behind it.`}
           </p>
         )}
+        {facts.length > 0 && <p class="mt-1 text-sm text-ink-muted">{facts.join(" ")}</p>}
         <div class="mt-5">
           <Breakdown rows={shownParts} total={total} format={signed} />
         </div>
@@ -344,7 +356,7 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
 
       <RandomPickers moves={moves}>
         {verdict !== null && Math.abs(parts.own) >= 1 && (
-          <p class="mt-4 max-w-prose text-sm leading-relaxed text-ink-muted">
+          <p class="mt-1 max-w-prose text-sm leading-relaxed text-ink-muted">
             <strong class="font-semibold text-ink">
               {!agrees
                 ? "Too close to luck to tell."
@@ -379,7 +391,7 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
           </button>
         ))}
       </div>
-      {detail === "holdings" && <Holdings rows={rows} accountValue={values[last]} otherCurrency={otherCurrency} />}
+      {detail === "holdings" && <Holdings rows={rows} cashPart={cashPart} accountValue={values[last]} otherCurrency={otherCurrency} />}
       {detail === "exposure" && <Exposure holdings={holdings} />}
       {detail === "trades" && <TradeHistory holdings={holdings} />}
       {!store.inAccount.value && !store.isSample.value && (
@@ -406,12 +418,10 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
 
 type HoldingRow = { stock: PortfolioMoves["holdings"][number]["stock"]; parts: ReturnType<typeof addParts>; total: number; worth: number; invested: number };
 
-function Holdings({ rows, accountValue, otherCurrency }: { rows: HoldingRow[]; accountValue: number; otherCurrency: string }) {
+function Holdings({ rows, cashPart, accountValue, otherCurrency }: { rows: HoldingRow[]; cashPart: number; accountValue: number; otherCurrency: string }) {
   const quantities = new Map(store.positions.value.map((position) => [position.symbol, position.quantity]));
   const cell = "py-2.5 pl-4 text-right tabular-nums";
-  // Counted in the other currency, the same sale would have left a different amount
-  const changedMoney = store.trades.value.some((trade) => trade.trade_type === "SELL" && rows.some(({ stock }) => stock.symbol === trade.symbol && stock.currency !== store.currency.value));
-  const hasCurrency = rows.some((row) => Math.abs(row.parts.currency) >= 0.5);
+  const hasCurrency = Math.abs(cashPart) >= 0.5 || rows.some((row) => Math.abs(row.parts.currency) >= 0.5);
   const amount = (value: number) => <span class={Math.abs(value) < 0.5 ? "text-ink-subtle" : value > 0 ? "text-up" : "text-down"}>{Math.abs(value) < 0.5 ? "—" : signed(value)}</span>;
   return (
     <section aria-labelledby="holdings-heading" class="mt-4">
@@ -458,10 +468,13 @@ function Holdings({ rows, accountValue, otherCurrency }: { rows: HoldingRow[]; a
           <tr>
             <th scope="row" class="py-2.5 text-left font-normal text-ink-muted">
               Cash
-              {changedMoney && <span class="block text-xs text-ink-subtle">Sales were changed to {store.currency.value} on the day</span>}
+              {store.home.value !== store.currency.value && <span class="block text-xs text-ink-subtle">Kept in {store.home.value}</span>}
             </th>
             <td class={`${cell} text-ink`}>{formatMoney(store.cash.value)}</td>
-            <td colSpan={5} />
+            <td class={`${cell} font-medium`}>{Math.abs(cashPart) >= 0.5 && amount(cashPart)}</td>
+            <td class="hidden lg:table-cell" colSpan={2} />
+            <td class="hidden sm:table-cell" />
+            {hasCurrency && <td class={`${cell} hidden lg:table-cell`}>{Math.abs(cashPart) >= 0.5 && amount(cashPart)}</td>}
           </tr>
         </tbody>
       </table>

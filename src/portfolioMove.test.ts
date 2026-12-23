@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { asHeld, splitDays, withDividends, type DailyClose } from "./attribution";
 import { adjustForSplits, depositsFor, settle, STARTING_CASH, tradeProblem, type Trade } from "./ledger";
-import { addParts, holdingHistory, holdingMove, judge, lotsOf, sameMoneyIn, totalOf } from "./portfolioMove";
+import { addParts, holdingHistory, holdingMove, judge, lotsOf, sameMoneyIn, totalOf, cashMoves, yearlyReturn } from "./portfolioMove";
 
 function wander(seed: number, start: number, size: number, days = 300): DailyClose[] {
   let state = seed;
@@ -238,4 +238,23 @@ it("lets a sale pay for something bought the same past day", () => {
   const trades = [trade("2025-10-01", "AAPL", "BUY", 10, 100), trade("2026-03-02", "AAPL", "SELL", 10, 110)];
   expect(tradeProblem(trades, trade("2026-03-02", "MSFT", "BUY", 5, 200), 1000)).toBeNull();
   expect(tradeProblem(trades, trade("2026-02-27", "MSFT", "BUY", 5, 200), 1000)).toContain("your cash");
+});
+
+describe("cashMoves", () => {
+  it("is only what the exchange rate did to the cash", () => {
+    // 100 kept while it goes from 0.70 to 0.80, then 50 spent at 0.80
+    const moves = cashMoves(100, 70, [{ home: 0, shown: 0 }, { home: 0, shown: 0 }, { home: -50, shown: -40 }], [0.7, 0.8, 0.8]);
+    expect(moves.map((move) => Number(move.toFixed(9)))).toEqual([0, 10, 0]);
+  });
+});
+
+describe("yearlyReturn", () => {
+  it("counts each payment from the day it arrived", () => {
+    expect(yearlyReturn([{ date: "2022-01-01", amount: 100 }], { date: "2024-01-01", amount: 121 })).toBeCloseTo(0.1, 3);
+    // The second payment had only a year to grow
+    expect(yearlyReturn([{ date: "2022-01-01", amount: 100 }, { date: "2023-01-01", amount: 100 }], { date: "2024-01-01", amount: 231 })).toBeCloseTo(0.1, 3);
+  });
+  it("says nothing before a year is up", () => {
+    expect(yearlyReturn([{ date: "2024-01-01", amount: 100 }], { date: "2024-06-01", amount: 150 })).toBeNull();
+  });
 });

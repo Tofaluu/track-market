@@ -299,6 +299,36 @@ export function sameMoneyIn(fund: { closes: DailyClose[]; dividends: Payment[] }
   });
 }
 
+/**
+ * What the exchange rate did to the account's cash each day, when it's kept in another currency than it's shown in.
+ * `flows` is what moved in and out of the cash that day, in both currencies, and `rates` is what one unit kept was worth.
+ */
+export function cashMoves(startHome: number, start: number, flows: { home: number; shown: number }[], rates: number[]): number[] {
+  let home = startHome;
+  let shown = start;
+  return flows.map((flow, i) => {
+    home += flow.home;
+    const before = shown;
+    shown = home * rates[i];
+    return shown - before - flow.shown;
+  });
+}
+
+/** What the money made a year, counting each payment in from the day it arrived. Null under a year, where it would only exaggerate. */
+export function yearlyReturn(payments: Payment[], end: Payment): number | null {
+  const years = (date: string) => (Date.parse(end.date) - Date.parse(date)) / (365.25 * 86_400_000);
+  if (payments.length === 0 || end.amount <= 0 || years(payments[0].date) < 1) return null;
+  const worthAt = (rate: number) => payments.reduce((sum, { date, amount }) => sum + amount * (1 + rate) ** years(date), 0);
+  let [low, high] = [-0.999, 10];
+  if (worthAt(high) < end.amount || worthAt(low) > end.amount) return null;
+  for (let i = 0; i < 60; i++) {
+    const middle = (low + high) / 2;
+    if (worthAt(middle) < end.amount) low = middle;
+    else high = middle;
+  }
+  return low;
+}
+
 /** How far out on the normal curve `z` is, counting both sides (Zelen and Severo's approximation). */
 function tailOf(z: number): number {
   const t = 1 / (1 + 0.2316419 * z);

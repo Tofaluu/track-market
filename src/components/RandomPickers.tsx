@@ -116,9 +116,10 @@ export function RandomPickers({ moves, children }: { moves: PortfolioMoves; chil
       <h3 id="pickers-heading" class="text-sm font-semibold text-ink">
         Skill or luck?
       </h3>
+      {children}
       {result && typeof result === "object" ? (
         <>
-          <p class="mt-1 mb-4 max-w-prose text-sm leading-relaxed text-ink-muted" aria-live="polite">
+          <p class="mt-4 mb-4 max-w-prose text-sm leading-relaxed text-ink-muted" aria-live="polite">
             <strong class="font-semibold text-ink">
               {result.ranked
                 ? `${moves.holdings.find((holding) => holding.isCompany && !result.leftOut.includes(holding.stock.symbol))!.stock.symbol} did better than ${beaten} of ${result.others.length} others like it.`
@@ -140,7 +141,7 @@ export function RandomPickers({ moves, children }: { moves: PortfolioMoves; chil
         </>
       ) : (
         <>
-          <p class="mt-1 max-w-prose text-sm leading-relaxed text-ink-muted">
+          <p class="mt-3 max-w-prose text-sm leading-relaxed text-ink-muted">
             {result === "failed"
               ? "Too few prices arrived to compare with."
               : "Put your picks beside 1,000 people who put the same money in the same sectors on the same days, but picked the companies at random."}
@@ -150,7 +151,6 @@ export function RandomPickers({ moves, children }: { moves: PortfolioMoves; chil
           </button>
         </>
       )}
-      {children}
     </section>
   );
 }

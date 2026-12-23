@@ -190,7 +190,8 @@ describe("buildTrades", () => {
       new Date("2026-01-05"),
     );
     const of = (symbol: string) => trades.filter((trade) => trade.symbol === symbol);
-    expect(of("RY.US")[0]).toMatchObject({ price: 16.8, usd: 12 });
+    expect(of("RY.US")[0].usd).toBe(12);
+    expect(of("RY.US")[0].price).toBeCloseTo(16.8);
     // SPLT closed at 12 in today's shares, which was 48 for one of the shares of that day
     expect(of("SPLT").map((trade) => trade.usd)).toEqual([48, 25]);
     expect(of("PEP")[0].warning).toContain("closed at 12.00 USD");
@@ -276,4 +277,12 @@ it("keeps shares an employer gave, and names the lines it can't read", () => {
     { date: "2025-03-25", symbol: "KO", trade_type: "SELL", quantity: 3, isTransfer: true },
   ]);
   expect(unread).toEqual(["12 ACME on 2025-03-21 (“Mandatory Reorg Exc” isn’t something TrackMarket can read)"]);
+});
+
+it("finds a fee that only shows in the total", () => {
+  const read = (line: string) => readTrades(`Date,Symbol,Action,Quantity,Price,Value,Currency\n${line}`).rows[0].fee;
+  expect(read("2025-03-04,RY,Buy,10,130.53,-1315.25,CAD")).toBeCloseTo(9.95);
+  expect(read("2025-03-04,RY,Sell,10,130.53,1295.35,CAD")).toBeCloseTo(9.95);
+  // Priced in US dollars and paid for in Canadian ones
+  expect(read("2025-03-04,KO,Buy,1,70,-98,USD")).toBeUndefined();
 });

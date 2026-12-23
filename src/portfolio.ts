@@ -5,9 +5,9 @@ import { benchmarksFor, isBroadFund, holdsDollars, isDollarFund, isFund } from "
 import { ratesBetween } from "./currency";
 import type { ExposedHolding } from "./exposure";
 import { companyName } from "./format";
-import { dayOfTrade, type Payment, type Trade } from "./ledger";
+import { dayOfTrade, type Payment, type Trade, signedShares, depositsFor, settle } from "./ledger";
 import { loadSplit } from "./loadSplit";
-import { holdingHistory, holdingMove, lookup, sameMoneyIn, totalOf, type HoldingDay, type HoldingMove, type MoneyParts } from "./portfolioMove";
+import { holdingHistory, holdingMove, lookup, sameMoneyIn, totalOf, type HoldingDay, type HoldingMove, type MoneyParts, cashMoves } from "./portfolioMove";
 import { fetchDailyCloses, fetchDailyHistory, formatYahooSymbol, type DailyHistory } from "./services/yahooFinance";
 import { store } from "./state";
 import { getStockExpectedCurrency, type Currency, type Stock } from "./stocks";
@@ -50,6 +50,10 @@ export type PortfolioMoves = {
   /** The account's value at the end of each of those days */
   values: number[];
   /** What was put in on each of those days, beyond the starting cash */
+  /** How far each stock ended up ahead of the same money in the yardstick, since the start */
+  againstFund: { stock: Stock; gap: number }[];
+  /** What the exchange rate did to the cash each day, when the account is shown in the currency it isn't kept in */
+  cashMoves: number[];
   deposits: number[];
   /** What it would have been with the same money in the yardstick fund */
   yardstick: number[];
@@ -125,7 +129,7 @@ export async function refreshPortfolio() {
   const request = ++latest;
   const trades = store.trades.peek();
   if (trades.length === 0) {
-    moves.value = { trades, result: { trades, range: "2y", holdings: [], dates: [], values: [], deposits: [], yardstick: [], yardstickName: "" } };
+    moves.value = { trades, result: { trades, range: "2y", holdings: [], dates: [], values: [], deposits: [], againstFund: [], cashMoves: [], yardstick: [], yardstickName: "" } };
     return;
   }
   const firstTrade = trades.reduce((first, trade) => (trade.created_at < first ? trade.created_at : first), trades[0].created_at);
@@ -136,7 +140,8 @@ export async function refreshPortfolio() {
   const currency = store.currency.peek();
   // The database pays none, so the account in it is compared without them
   const countsDividends = !store.inAccount.peek();
-  const yardstick = yardstickFor(currency, firstTrade.slice(0, 10));
+  const home = store.home.peek();
+  const yardstick = yardstickFor(home, firstTrade.slice(0, 10));
   const [usdToCad, fund, histories] = await Promise.all([
     fetchDailyCloses("USDCAD=X", "10y"),
     fetchDailyHistory(formatYahooSymbol(yardstick.symbol), range),
@@ -213,28 +218,50 @@ export async function refreshPortfolio() {
   const gained = new Map<string, number>();
   for (const { history } of holdings) for (const day of history) gained.set(day.date, (gained.get(day.date) ?? 0) + totalOf(day));
   const dates = [...gained.keys()].sort();
-  store.dividends.value = {
-    trades,
-    paid: holdings
+  const toCurrency = ratesBetween(home, currency, usdToCad);
+  const rateOn = toCurrency ? lookup(toCurrency) : () => 1;
+  // The exchange rate keeps moving after the stock market closes, so the last day uses the latest one
+  const rateAt = (date: string) => rateOn(date === dates[dates.length - 1] ? "9999-12-31" : date);
+  const paid = holdings
       .flatMap(({ history }) => history.flatMap(({ date, dividends }) => (dividends > 0 ? [{ date, amount: dividends }] : [])))
-      .sort((a, b) => a.date.localeCompare(b.date)),
+      .sort((a, b) => a.date.localeCompare(b.date));
+  const paidAtHome = paid.map(({ date, amount }) => ({ date, amount: amount / rateAt(date) }));
+  store.dividends.value = { trades, paidAtHome };
+  /** Payments added up by the trading day they count on */
+  const byDay = (payments: Payment[]) => {
+    const sums = dates.map(() => 0);
+    for (const { date, amount } of payments) {
+      const at = dates.findIndex((day) => day >= date);
+      sums[at < 0 ? dates.length - 1 : at] += amount;
+    }
+    return sums;
   };
-  const deposits = dates.map(() => 0);
-  for (const { date, amount } of store.deposits.peek()) {
-    const at = dates.findIndex((day) => day >= date);
-    deposits[at < 0 ? dates.length - 1 : at] += amount;
-  }
+  const spent = (list: Trade[]) => list.map((trade) => ({ date: dayOfTrade(trade), amount: -signedShares(trade) * trade.price }));
+  const homeTrades = store.homeTrades.peek();
+  const deposits = byDay(store.deposits.peek());
+  const [homeFlows, flows] = [byDay([...spent(homeTrades), ...paidAtHome, ...store.homeDeposits.peek()]), byDay([...spent(trades), ...paid, ...store.deposits.peek()])];
+  const moved = toCurrency ? cashMoves(store.homeStart.peek(), store.startingCash.peek(), dates.map((_, i) => ({ home: homeFlows[i], shown: flows[i] })), dates.map(rateAt)) : dates.map(() => 0);
   let value = store.startingCash.peek();
-  const values = dates.map((date, i) => (value += gained.get(date)! + deposits[i]));
-  const rates = ratesBetween(yardstick.currency, currency, usdToCad);
-  const rateOn = rates && lookup(rates);
-  const rateAt = (date: string) => rateOn?.(date) ?? 1;
-  const fundInAccount = {
-    closes: fund.closes.map(({ date, close }) => ({ date, close: close * rateAt(date) })),
-    dividends: countsDividends ? fund.dividends.map(({ date, amount }) => ({ date, amount: amount * rateAt(date) })) : [],
+  const values = dates.map((date, i) => (value += gained.get(date)! + deposits[i] + moved[i]));
+  const fundRates = ratesBetween(yardstick.currency, home, usdToCad);
+  const fundRateOn = fundRates ? lookup(fundRates) : () => 1;
+  const fundAtHome = {
+    closes: fund.closes.map(({ date, close }) => ({ date, close: close * fundRateOn(date) })),
+    dividends: countsDividends ? fund.dividends.map(({ date, amount }) => ({ date, amount: amount * fundRateOn(date) })) : [],
   };
-  const sameMoney = fund.closes.length > 0 ? sameMoneyIn(fundInAccount, trades, dates, store.startingCash.peek(), store.deposits.peek(), store.dividends.peek()?.paid ?? []) : [];
-  moves.value = { trades, result: { trades, range, holdings, dates, values, deposits, yardstick: sameMoney, yardstickName: yardstick.symbol } };
+  const sameMoney = fund.closes.length > 0 ? sameMoneyIn(fundAtHome, homeTrades, dates, store.homeStart.peek(), store.homeDeposits.peek(), paidAtHome).map((worth, i) => worth * rateAt(dates[i])) : [];
+  // Each stock's own money, put in the fund on the same days instead
+  const lastDate = dates[dates.length - 1];
+  const againstFund = holdings.flatMap(({ stock, history }) => {
+    if (fund.closes.length === 0 || isBroadFund(stock)) return [];
+    const own = homeTrades.filter((trade) => trade.symbol === stock.symbol);
+    const ownPaid = history.flatMap(({ date, dividends }) => (dividends > 0 ? [{ date, amount: dividends / rateAt(date) }] : []));
+    const ownDeposits = depositsFor(own, ownPaid);
+    const { cash } = settle(own, [...ownDeposits, ...ownPaid].reduce((sum, payment) => sum + payment.amount, 0));
+    const [inFund] = sameMoneyIn(fundAtHome, own, [lastDate], 0, ownDeposits, ownPaid);
+    return [{ stock, gap: history[history.length - 1].worth + (cash - inFund) * rateAt(lastDate) }];
+  });
+  moves.value = { trades, result: { trades, range, holdings, dates, values, deposits, againstFund, cashMoves: moved, yardstick: sameMoney, yardstickName: yardstick.symbol } };
 }
 
 /** Recalculates after every trade and every round of quotes. */

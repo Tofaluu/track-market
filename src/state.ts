@@ -3,7 +3,7 @@ import { computed, effect, signal } from "@preact/signals";
 import type { User } from "@supabase/supabase-js";
 import { MAX_STOCKS } from "./constants";
 import type { DailyClose } from "./attribution";
-import { localCurrency, tradesIn } from "./currency";
+import { localCurrency, ratesBetween, tradesIn } from "./currency";
 import type { PastPrice } from "./importTrades";
 import { adjustForSplits, dayOfTrade, inOrder, depositsFor, lowestCash, roundPrice, settle, signedShares, STARTING_CASH, tradeProblem, type Payment, type Trade } from "./ledger";
 import { isMarketOpen } from "./marketHours";
@@ -115,24 +115,28 @@ class StockStore {
   splits = signal<Record<string, StockSplit[]>>({});
   /** Restated in today's shares, so they line up with today's prices */
   private adjustedTrades = computed(() => adjustForSplits(this.rawTrades.value, this.splits.value));
-  /** The currency the account is counted in. Every amount below is in it. */
+  /** The currency the account is shown in. Every amount below is in it, unless it says home. */
   currency = computed<Currency>(() => (this.rates.value.length > 0 ? this.displayCurrency.value : "CAD"));
-  trades = computed(() => tradesIn(this.currency.value, this.adjustedTrades.value, this.currency.value === "CAD" ? [] : this.rates.value));
+  private inCurrency = (currency: Currency, trades: Trade[]) => tradesIn(currency, trades, currency === "CAD" ? [] : this.rates.value);
+  trades = computed(() => this.inCurrency(this.currency.value, this.adjustedTrades.value));
   private startedWith = signal<Cash>(this.savedGuest?.cash ?? CASH_IN_CAD);
-  startingCash = computed(() => {
-    const { amount, currency, isFunded } = this.startedWith.value;
-    if (isFunded) return 0;
-    if (currency === this.currency.value || this.trades.value.length === 0) return amount;
-    const rate = lookup(this.rates.value)(dayOfTrade(this.trades.value[0]));
-    // Exchange rates moved between trades, so what was just enough in one currency can fall short in the other
-    return Math.max(currency === "USD" ? amount * rate : amount / rate, -lowestCash(this.trades.value, 0));
+  /** The currency the cash is kept in. Showing the account in the other one changes no amount in this one. */
+  home = computed<Currency>(() => (this.rates.value.length > 0 ? this.startedWith.value.currency : "CAD"));
+  homeTrades = computed(() => this.inCurrency(this.home.value, this.adjustedTrades.value));
+  homeStart = computed(() => (this.startedWith.value.isFunded ? 0 : this.startedWith.value.amount));
+  /** From the home currency to the one on screen */
+  private rateOn = computed(() => {
+    const rates = ratesBetween(this.home.value, this.currency.value, this.rates.value);
+    return rates ? lookup(rates) : () => 1;
   });
+  startingCash = computed(() => this.homeStart.value * this.rateOn.value(this.trades.value.length > 0 ? dayOfTrade(this.trades.value[0]) : "9999-12-31"));
   isFunded = computed(() => this.startedWith.value.isFunded === true);
   /** Worked out with the rest of the portfolio, so they only count for the trades they were worked out from */
-  dividends = signal<{ trades: Trade[]; paid: Payment[] }>({ trades: [], paid: [] });
-  private paid = computed(() => (this.dividends.value.trades === this.trades.value ? this.dividends.value.paid : []));
+  dividends = signal<{ trades: Trade[]; paidAtHome: Payment[] }>({ trades: [], paidAtHome: [] });
+  private paidAtHome = computed(() => (this.dividends.value.trades === this.trades.value ? this.dividends.value.paidAtHome : []));
   /** What someone put in beyond the starting cash */
-  deposits = computed(() => (this.isFunded.value ? depositsFor(this.trades.value, this.paid.value) : []));
+  homeDeposits = computed(() => (this.isFunded.value ? depositsFor(this.homeTrades.value, this.paidAtHome.value) : []));
+  deposits = computed(() => this.homeDeposits.value.map(({ date, amount }) => ({ date, amount: amount * this.rateOn.value(date) })));
   missing = signal<string[]>(this.savedGuest?.missing ?? []);
   isSample = signal(this.savedGuest?.isSample ?? false);
   /** true while there's no telling yet whether the portfolio is empty */
@@ -143,9 +147,9 @@ class StockStore {
   accountFailed = signal(false);
   /** The database keeps the cash of a signed-in account; everyone else's is worked out from their trades. */
   private accountCash = signal<number | null>(null);
-  private balance = computed(() => settle(this.trades.value, [...this.deposits.value, ...this.paid.value].reduce((sum, payment) => sum + payment.amount, this.startingCash.value)));
-  cash = computed(() => (this.currency.value === "CAD" ? this.accountCash.value : null) ?? this.balance.value.cash);
-  positions = computed(() => this.balance.value.positions);
+  private homeBalance = computed(() => settle(this.homeTrades.value, [...this.homeDeposits.value, ...this.paidAtHome.value].reduce((sum, payment) => sum + payment.amount, this.homeStart.value)));
+  cash = computed(() => (this.accountCash.value ?? this.homeBalance.value.cash) * this.rateOn.value("9999-12-31"));
+  positions = computed(() => this.homeBalance.value.positions);
 
   /** A stock opened from a link, which only joins the watchlist when asked to */
   private visiting = signal<Stock | null>(null);
@@ -409,7 +413,7 @@ class StockStore {
       owned += signedShares(trade);
       if (owned < -1e-3) return this.showToast(`You sold some of those ${removed.symbol} shares later. Remove that sale first.`);
     }
-    if (!this.isFunded.value && lowestCash(tradesIn(this.currency.value, left, this.rates.value), this.startingCash.value, this.paid.value) < -0.005) {
+    if (!this.isFunded.value && lowestCash(this.inCurrency(this.home.value, left), this.homeStart.value, this.paidAtHome.value) < -0.005) {
       return this.showToast("That sale paid for something you bought later. Remove that first.");
     }
     const before = this.guestAccount();
@@ -588,12 +592,12 @@ class StockStore {
     void this.syncNew(this.stocks.value);
   }
 
-  /** A share's price now in both currencies, the CAD one rounded the way the account stores it, or null before there is one. */
+  /** A share's price now in both currencies, or null before there is one. */
   priceNow(stock: Stock): { price: number; usd: number } | null {
     const rate = this.usdToCad.value;
     if (stock.synced === false || rate === null) return null;
     const isCad = getStockExpectedCurrency(stock.symbol, stock.sector, stock.currency) === "CAD";
-    return isCad ? { price: roundPrice(stock.price), usd: stock.price / rate } : { price: roundPrice(stock.price * rate), usd: stock.price };
+    return isCad ? { price: roundPrice(stock.price), usd: stock.price / rate } : { price: stock.price * rate, usd: stock.price };
   }
 
   /** Buys or sells now, or on a past day at the price given. Returns what went wrong, or null. */
@@ -604,13 +608,13 @@ class StockStore {
 
     if (this.inAccount.value && this.user.value) {
       // A database trigger settles the order, and refuses one the account can't cover
-      const { error } = await supabase.from("transactions").insert({ user_id: this.user.value.id, ...order });
+      const { error } = await supabase.from("transactions").insert({ user_id: this.user.value.id, ...order, price: roundPrice(paid.price) });
       if (error) return error.message;
       await this.loadAccountTrades();
     } else {
       const trade = { id: crypto.randomUUID(), created_at: past ? `${past.date}T20:00:00.000Z` : new Date().toISOString(), ...order, usd: paid.usd, ...(reason && { reason }) };
-      const [adjusted] = tradesIn(this.currency.value, adjustForSplits([trade], { [stock.symbol]: past?.splits ?? [] }), this.rates.value);
-      const problem = tradeProblem(this.trades.value, adjusted, this.isFunded.value ? Infinity : this.startingCash.value, this.paid.value);
+      const [adjusted] = this.inCurrency(this.home.value, adjustForSplits([trade], { [stock.symbol]: past?.splits ?? [] }));
+      const problem = tradeProblem(this.homeTrades.value, adjusted, this.isFunded.value ? Infinity : this.homeStart.value, this.paidAtHome.value);
       if (problem) return problem;
       if (past) this.splits.value = { ...this.splits.value, [stock.symbol]: past.splits };
       this.rawTrades.value = [...this.rawTrades.value, trade];

@@ -139,6 +139,7 @@ export function ChartView({ stock }: ChartViewProps) {
     } else if (points.length > 0) {
       const at = (date: string) => points.reduce((found, point, i) => (dayOf(point) <= date ? i : found), 0);
       if (at(linked.from) < at(linked.to)) setSelection({ from: at(linked.from), to: at(linked.to) });
+      else store.showToast("There are no prices for the days in that link.");
       store.linkedRange.value = null;
     }
   }, [linked, timeframe, loadedFor, stock.symbol]);

@@ -56,6 +56,11 @@ export function changeArrow(value: number): string {
 
 /** The name as it reads in a sentence: "Royal Bank of Canada (TSX/NYSE)" becomes "Royal Bank of Canada". */
 export function companyName(name: string): string {
+  // A fund that only holds one thing moves for that thing's reasons
+  if (/\b(trust|shares|etf|fund)\b/i.test(name) && !/miner|index|global|strategy|income|yield|premium|covered|short|inverse|ultra|bull|bear|\dx| and |&/i.test(name)) {
+    const only = /\b(bitcoin|ethereum|gold|silver)\b/i.exec(name)?.[1].toLowerCase();
+    if (only) return only[0].toUpperCase() + only.slice(1);
+  }
   return name
     .replace(/\s*\(.*?\)/g, "")
     .replace(/ (Index )?(Fund )?(ETF )?Shares$/i, "")

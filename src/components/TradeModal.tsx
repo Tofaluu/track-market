@@ -133,6 +133,8 @@ function TradeDialog({ stock, onClose }: { stock: Stock; onClose: () => void }) 
             ? pastFound && pastFound.date !== date
               ? `Markets were closed, so this uses the ${dayLabel(pastFound.date)} close.`
               : "The price is that day’s close."
+            : !store.isMarketOpen.value
+              ? "Markets are closed, so this uses the latest price."
             : addsMoney
               ? "Anything past your cash counts as money you add."
               : tradeType === "BUY"
