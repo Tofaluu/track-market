@@ -105,9 +105,14 @@ function EmptyPortfolio() {
         <button type="button" onClick={focusSearch} class={`${store.inAccount.value ? btn.primary : btn.secondary} ${size.md}`}>
           Find a stock
         </button>
-        {!store.inAccount.value && (
+        {!store.ownsAccount.value && (
           <button type="button" onClick={() => void store.showSample()} class={`${btn.secondary} ${size.md}`}>
             Show the sample
+          </button>
+        )}
+        {store.ownsAccount.value && !store.inAccount.value && store.localTrades() && (
+          <button type="button" onClick={() => store.copyLocalTrades()} class={`${btn.secondary} ${size.md}`}>
+            Copy the trades in this browser
           </button>
         )}
       </div>
@@ -376,9 +381,11 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
           <button type="button" onClick={downloadTrades} class={`${btn.ghost} ${size.sm}`}>
             Save trades as CSV
           </button>
-          <button type="button" onClick={() => void store.showSample()} class={`${btn.ghost} ${size.sm}`}>
-            Show the sample
-          </button>
+          {!store.ownsAccount.value && (
+            <button type="button" onClick={() => void store.showSample()} class={`${btn.ghost} ${size.sm}`}>
+              Show the sample
+            </button>
+          )}
         </div>
       )}
     </>

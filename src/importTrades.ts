@@ -15,7 +15,7 @@ export type ImportRow = {
   currency?: Currency;
   /** What the broker charged for the whole trade, when that isn't in the price already */
   fee?: number;
-  /** Shares moved in from another broker. What they cost there isn't known, so they count from that day. */
+  /** Shares moved in from another broker (a BUY) or out to one (a SELL). What they cost there isn't known. */
   isTransfer?: boolean;
 };
 
@@ -40,7 +40,7 @@ function cellsOf(text: string): { rows: string[][]; separator: string } {
 // What brokers call each column. Where a file has several, the name listed first wins.
 const COLUMNS = {
   date: ["trade date", "transaction date", "date/time", "filled time", "run date", "activity date", "execution date", "date", "time", "settlement date"],
-  symbol: ["symbol", "ticker", "instrument", "stock"],
+  symbol: ["symbol", "ticker", "symbol/cusip", "symbol/cusip #", "instrument", "stock"],
   action: ["action", "buy/sell", "side", "trans code", "transaction type", "activity sub type", "activity type", "activity", "type", "transaction"],
   quantity: ["filled", "filled qty", "filled quantity", "quantity", "qty", "shares", "no. of shares", "units"],
   price: ["avg price", "average price", "fill price", "t. price", "trade price", "unit price", "price per share", "price / share", "price ($)", "price", "share price"],
@@ -89,7 +89,14 @@ function dateIn(cell: string, dayFirst: boolean): string | null {
 const SHORT = /\b(sell short|sold short|short sell|short sale|buy to cover|bought to cover|cover short|sell to open|buy to close)\b/i;
 
 const CANCEL = /\b(cancel(led|ed)?|cxl|reversal|reversed)\b/i;
-const TRANSFER_IN = /\btransfer(red)?\b.*\b(in|incoming)\b|\bincoming transfer\b/i;
+/** Words, or the codes Robinhood (ACATI, ACATO) and Questrade (TF6) use */
+const TRANSFER = /\b(transfer(s|red)?|acat[a-z]*|tf[io6]n?)\b/i;
+/** Without a word for the direction, the shares' sign says it */
+function transferSide(action: string, quantity: number): Trade["trade_type"] {
+  if (/\b(in|incoming|received|acati|tfin?)\b/i.test(action)) return "BUY";
+  if (/\b(out|outgoing|delivered|acato)\b/i.test(action)) return "SELL";
+  return quantity < 0 ? "SELL" : "BUY";
+}
 
 /** Whichever word comes first decides, so a sale of "HUBBELL INC CLASS B" stays a sale. */
 function sideOf(action: string): Trade["trade_type"] | null {
@@ -146,8 +153,9 @@ export function readTrades(text: string, readsDayFirst = false): { rows: ImportR
     const number = (column: Column) => numberIn(cell(column), separator === ";");
     if (/cancel|reject|expired|pending|fail/i.test(cell("status")) || (cell("kind") && !/^(stocks?|stk|equity|etf)$/i.test(cell("kind")))) return [];
     const quantity = Math.abs(number("quantity"));
-    const isTransfer = actionColumns.some((at) => TRANSFER_IN.test(row[at] ?? ""));
-    const trade_type = isTransfer ? "BUY" : actionColumns.length === 0 ? (number("quantity") < 0 ? "SELL" : "BUY") : (actionColumns.map((i) => sideOf(row[i] ?? "")).find((side) => side !== null) ?? null);
+    const actions = actionColumns.map((at) => row[at] ?? "").join(" ").replace(/_/g, " ");
+    const isTransfer = TRANSFER.test(actions);
+    const trade_type = isTransfer ? transferSide(actions, number("quantity")) : actionColumns.length === 0 ? (number("quantity") < 0 ? "SELL" : "BUY") : (actionColumns.map((i) => sideOf(row[i] ?? "")).find((side) => side !== null) ?? null);
     const date = dateIn(cell("date"), dayFirst);
     const symbol = cell("symbol").toUpperCase().replace(/^(TSX|TSE|NYSE|NASDAQ):/, "").replace(/^\./, "").replace(/[ /]/, ".").replace(/^DLR[.-]U(\.TO)?$/, "DLR.U");
     if (!trade_type || !date || !(quantity > 0) || !/^[A-Z0-9.^-]{1,12}$/.test(symbol)) return [];
@@ -332,6 +340,8 @@ export async function buildTrades(rows: ImportRow[], now = new Date()): Promise<
         const error = isOld ? null : errorOf(row, best.candidate);
         const warning = isOld
           ? `Traded on ${row.date}, before the prices start, so it counts from ${close.date}`
+          : row.isTransfer && row.trade_type === "SELL"
+            ? undefined
           : row.isTransfer
             ? "Moved in from another broker, so it counts from that day"
             : error !== null && error > FAR_OFF
@@ -346,6 +356,7 @@ export async function buildTrades(rows: ImportRow[], now = new Date()): Promise<
           trade_type: row.trade_type,
           quantity: row.quantity * grew,
           ...inBoth(paid + ((row.trade_type === "BUY" ? 1 : -1) * (isOld ? 0 : (row.fee ?? 0))) / row.quantity, currency, rateOn(close.date)),
+          ...(row.isTransfer && { isTransfer: true }),
           paid,
           currency,
           warning,
@@ -355,32 +366,82 @@ export async function buildTrades(rows: ImportRow[], now = new Date()): Promise<
     }),
   );
 
-  // A file that starts partway through can sell shares it never shows being bought
   const splits = Object.fromEntries([...histories].map(([symbol, { splits: found }]) => [symbol, found]));
-  const { kept, tooMany } = withoutOverselling(trades, splits);
-  tooMany.forEach((reason) => skipped.add(reason));
-  if (kept.length === 0) throw new Error("None of those trades could be matched to a US or Canadian stock.");
-  return { trades: kept, skipped: [...skipped], splits };
+  if (trades.length === 0) throw new Error("None of those trades could be matched to a US or Canadian stock.");
+  return { trades, skipped: [...skipped], splits };
 }
 
-/** Drops or trims sales of more shares than the trades before them bought. */
-export function withoutOverselling(trades: ImportedTrade[], splits: Imported["splits"]): { kept: ImportedTrade[]; tooMany: string[] } {
+const TRANSFER_DAYS = 30;
+const daysApart = (a: Trade, b: Trade) => Math.abs(Date.parse(a.created_at) - Date.parse(b.created_at)) / 86_400_000;
+const isSame = (a: number, b: number) => Math.abs(a - b) < 1e-3;
+const count = (quantity: number) => Number(quantity.toFixed(3));
+/** The day, the shares and the price paid, in whichever currency it was paid in */
+const isSameTrade = (a: Trade, b: Trade) =>
+  a.symbol === b.symbol && a.trade_type === b.trade_type && a.quantity === b.quantity && a.created_at.slice(0, 10) === b.created_at.slice(0, 10) && (a.price === b.price || a.usd === b.usd);
+
+export type Combined = { trades: Trade[]; added: number; notes: string[]; leftOut: string[]; repeats: number };
+
+/**
+ * One portfolio from the trades already here and the ones in a file. Shares moved between two brokers are still the same
+ * shares, and a sale at one can be of shares bought at the other.
+ */
+export function combine(here: Trade[], found: Trade[], splits: Imported["splits"], countsRepeats = false): Combined {
+  const notes: string[] = [];
+  const leftOut: string[] = [];
+  // A newer file from the same broker has the old trades in it too. Two alike in one file are still two.
+  const unmatched = [...here];
+  const isRepeat = (trade: Trade) => {
+    const at = unmatched.findIndex((other) => isSameTrade(trade, other));
+    return at >= 0 && unmatched.splice(at, 1).length > 0;
+  };
+  const fresh = found.filter((trade) => !isRepeat(trade));
+  const repeats = found.length - fresh.length;
+
+  /** In today's shares, less what was sold */
+  const sharesOf = (trade: Trade) => signedShares(adjustForSplits([trade], splits)[0]);
+  const isOut = (trade: Trade) => trade.isTransfer === true && trade.trade_type === "SELL";
+  const news = countsRepeats ? found : fresh;
+  let trades = [...here, ...news.filter((trade) => !isOut(trade))];
+  const ownedAt = (list: Trade[], symbol: string, when: string) =>
+    list.filter((trade) => trade.symbol === symbol && trade.created_at <= when).reduce((sum, trade) => sum + sharesOf(trade), 0);
+
+  for (const out of news.filter(isOut)) {
+    const moved = -sharesOf(out);
+    const arrival = trades.find((trade) => trade.isTransfer && trade.symbol === out.symbol && isSame(sharesOf(trade), moved) && daysApart(trade, out) <= TRANSFER_DAYS);
+    const others = trades.filter((trade) => trade !== arrival);
+    const wasBought = ownedAt(others, out.symbol, out.created_at) >= moved - 1e-3;
+    if (arrival && wasBought) {
+      trades = others;
+      notes.push(`${count(moved)} ${out.symbol} moved between your brokers, so they count from when you bought them.`);
+    } else if (wasBought) notes.push(`${count(moved)} ${out.symbol} moved to another broker still count as yours.`);
+  }
+  // The other broker's file may not have said they left
+  const taken = new Map<string, number>();
+  trades = trades.flatMap((trade) => {
+    if (!trade.isTransfer || here.includes(trade)) return [trade];
+    const shares = sharesOf(trade);
+    const known = Math.min(shares, Math.max(0, ownedAt(here, trade.symbol, trade.created_at) - (taken.get(trade.symbol) ?? 0)));
+    if (known < 1e-3) return [trade];
+    taken.set(trade.symbol, (taken.get(trade.symbol) ?? 0) + known);
+    notes.push(`${count(known)} ${trade.symbol} moved in were already here, so they aren’t counted twice.`);
+    return isSame(known, shares) ? [] : [{ ...trade, quantity: (trade.quantity * (shares - known)) / shares }];
+  });
+
+  // A file that starts partway through can sell shares it never shows being bought
   const held = new Map<string, number>();
-  const tooMany: string[] = [];
-  const kept = inOrder(adjustForSplits(trades, splits)).flatMap((adjusted) => {
-    const after = (held.get(adjusted.symbol) ?? 0) + signedShares(adjusted);
+  const kept = inOrder(trades).flatMap((trade) => {
+    const owned = held.get(trade.symbol) ?? 0;
+    const after = owned + sharesOf(trade);
     // Brokers round part shares, so selling them all can come out a sliver over
-    const original = trades.find((trade) => trade.id === adjusted.id)!;
     if (after >= -1e-3) {
-      held.set(adjusted.symbol, after);
-      return [original];
+      held.set(trade.symbol, after);
+      return [trade];
     }
-    const owned = held.get(adjusted.symbol) ?? 0;
-    tooMany.push(`${Number((-after).toFixed(3))} ${adjusted.symbol} (sold more than the file shows being bought)`);
+    leftOut.push(`${count(-after)} ${trade.symbol} (sold more than ${here.length > 0 ? "you’re shown" : "the file shows"} being bought)`);
     if (owned < 1e-3) return [];
     // The shares it does show were certainly sold
-    held.set(adjusted.symbol, 0);
-    return [{ ...original, quantity: (original.quantity * owned) / adjusted.quantity }];
+    held.set(trade.symbol, 0);
+    return [{ ...trade, quantity: (trade.quantity * owned) / -sharesOf(trade) }];
   });
-  return { kept, tooMany };
+  return { trades: kept, added: kept.filter((trade) => !here.includes(trade)).length, notes, leftOut, repeats };
 }

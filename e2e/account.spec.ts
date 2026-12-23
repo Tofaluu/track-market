@@ -5,8 +5,9 @@ const USER = { id: "11111111-1111-1111-1111-111111111111", email: "test@example.
 const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "*" };
 
 /** Stands in for the database, including the trigger that settles each trade. */
-async function signIn(page: Page, { rejects = "" } = {}) {
+async function signIn(page: Page, { rejects = "", hasPortfolios = false } = {}) {
   const db = {
+    portfolio: null as null | { data: { trades: Record<string, unknown>[] }; version: number },
     cash: 100_000 - 20 * 150,
     watchlists: ["RY", "KO"],
     transactions: [{ id: "a", user_id: USER.id, created_at: "2026-11-02T16:00:00Z", symbol: "RY", trade_type: "BUY", quantity: 20, price: "150.00" }] as Record<string, unknown>[],
@@ -21,6 +22,15 @@ async function signIn(page: Page, { rejects = "" } = {}) {
     const request = route.request();
     const table = new URL(request.url()).pathname.split("/").pop()!;
     if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
+    if (table === "portfolios") {
+      if (!hasPortfolios) return route.fulfill({ status: 404, headers: cors, json: { code: "PGRST205", message: "Could not find the table" } });
+      if (request.method() === "GET") return route.fulfill({ headers: cors, json: db.portfolio ? [db.portfolio] : [] });
+      const saved = request.postDataJSON();
+      const expected = Number(new URL(request.url()).searchParams.get("version")?.replace("eq.", "") ?? 0);
+      if (expected !== (db.portfolio?.version ?? 0)) return request.method() === "POST" ? route.fulfill({ status: 409, headers: cors, json: { code: "23505" } }) : route.fulfill({ headers: cors, json: [] });
+      db.portfolio = { data: saved.data, version: saved.version };
+      return route.fulfill({ headers: cors, json: [{ version: saved.version }] });
+    }
     if (request.method() === "POST" && table === "transactions") {
       if (rejects) return route.fulfill({ status: 400, headers: cors, json: { message: rejects } });
       const order = request.postDataJSON();
@@ -80,4 +90,37 @@ test("a signed-in visitor can still use the portfolio kept in the browser", asyn
   await expect(page.getByRole("button", { name: "Import my trades" })).toBeVisible();
   await page.getByRole("button", { name: "Your account" }).click();
   await expect(page.getByRole("row", { name: /Cash/ })).toContainText("$97,000.00");
+});
+
+test("an account keeps imports, past trades and reasons, starting from its older trades", async ({ page }) => {
+  const db = await signIn(page, { hasPortfolios: true });
+  const holdings = page.getByRole("region", { name: "Holdings" });
+  await expect(holdings.getByRole("row", { name: /RY/ })).toContainText("20 shares");
+  await expect(holdings.getByRole("row", { name: /Cash/ })).toContainText("$97,000.00");
+
+  await page.getByRole("button", { name: "Import trades" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Trades as CSV").fill("Date,Symbol,Action,Quantity,Currency\n2026-10-01,KO,Buy,3,USD\n2026-12-01,RY,Sell,5,CAD");
+  await dialog.getByRole("button", { name: "Read trades" }).click();
+  await expect(dialog).toContainText("You’d own today: 3 KO, 15 RY");
+  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(holdings.getByRole("row", { name: /RY/ })).toContainText("15 shares");
+  await expect.poll(() => db.portfolio?.data.trades.length).toBe(3);
+  // The older table is left as it was
+  expect(db.transactions).toHaveLength(1);
+
+  await page.reload();
+  await expect(holdings.getByRole("row", { name: /KO/ })).toContainText("3 shares");
+});
+
+test("a change made on another device isn't overwritten", async ({ page }) => {
+  const db = await signIn(page, { hasPortfolios: true });
+  await expect(page.getByRole("row", { name: /RY/ })).toContainText("20 shares");
+  db.portfolio = { data: { trades: [{ ...db.transactions[0], quantity: 7, price: 150 }] }, version: 4 };
+  await page.getByRole("button", { name: "Trades", exact: true }).click();
+  await page.getByRole("button", { name: "Remove this RY trade" }).click();
+  await expect(page.getByText("changed on another device")).toBeVisible();
+  await page.getByRole("button", { name: "Holdings", exact: true }).click();
+  await expect(page.getByRole("row", { name: /RY/ })).toContainText("7 shares");
+  expect(db.portfolio.version).toBe(4);
 });

@@ -181,9 +181,22 @@ export type Dividend = { date: string; amount: number };
 /** `spinOffs` handed holders shares in another company. Yahoo writes them as splits, though nobody's share count changed. */
 export type DailyHistory = { closes: DailyClose[]; splits: StockSplit[]; spinOffs: StockSplit[]; dividends: Dividend[] };
 
+const CANADIAN_LISTING = /\.(TO|V|NE|CN)$/;
 const divisor = (a: number, b: number): number => (b ? divisor(b, a % b) : a);
 /** Real splits are 10:1, 3:2 or 1:8. A spin-off comes out as something like 1253:1000. */
 const isRealSplit = (to: number, from: number) => Math.min(to, from) / divisor(to, from) <= 20;
+
+/** What one of Yahoo's "splits" really was. Each part is 1 when it didn't happen. */
+export function partsOfSplit(to: number, from: number, isCanadian: boolean): { split: number; spinOff: number; merged: number } {
+  const ratio = to / from;
+  if (isRealSplit(to, from)) return { split: ratio, spinOff: 1, merged: 1 };
+  if (ratio > 1) return { split: 1, spinOff: ratio, merged: 1 };
+  // Canadian funds pay some dividends in new units and merge them away at once, written as 994:1000
+  if (isCanadian && ratio > 0.9) return { split: 1, spinOff: 1, merged: ratio };
+  // A reverse split and a spin-off on one day come as one number: Honeywell's 1907:2000 was 1-for-2 and 1.907
+  const mergedInto = Math.floor(1 / ratio) + 1;
+  return { split: 1 / mergedInto, spinOff: ratio * mergedInto, merged: 1 };
+}
 
 const dailyCache = new Map<string, { at: number; history: Promise<DailyHistory> }>();
 const DAILY_CACHE_MS = 60_000;
@@ -197,6 +210,7 @@ export function fetchDailyHistory(yahooSymbol: string, range: "2y" | "10y"): Pro
   const cached = dailyCache.get(key);
   if (cached && Date.now() - cached.at < DAILY_CACHE_MS) return cached.history;
 
+  const isCanadian = CANADIAN_LISTING.test(yahooSymbol);
   const history = fetchChart(yahooSymbol, `range=${range}&interval=1d&events=split%7Cdiv`, 8000).then((result) => {
     const dayOf = (timestamp: number) => tradingDay(timestamp, result.meta.exchangeTimezoneName);
     const byDay = new Map(result ? ticksOf(result, true).map((tick) => [dayOf(tick.timestamp), tick.price]) : []);
@@ -204,18 +218,21 @@ export function fetchDailyHistory(yahooSymbol: string, range: "2y" | "10y"): Pro
     if (byDay.size === 0) dailyCache.delete(key);
     const changes = Object.values<any>(result?.events?.splits ?? {}).map((split) => ({
       date: dayOf(split.date),
-      ratio: split.numerator / split.denominator,
-      isReal: isRealSplit(split.numerator, split.denominator),
+      ...partsOfSplit(split.numerator, split.denominator, isCanadian),
     }));
-    const only = (isReal: boolean) => changes.filter((change) => change.isReal === isReal && (isReal || change.ratio > 1)).map(({ date, ratio }) => ({ date, ratio }));
-    // Canadian funds pay some dividends in new units and merge them away at once, which Yahoo writes as a 994:1000 split
-    const merged = changes.filter((change) => !change.isReal && change.ratio < 1);
-    const unmerged = (date: string, amount: number) => merged.reduce((sum, { date: on, ratio }) => (on > date ? sum * ratio : sum), amount);
-    const dividends = Object.values<any>(result?.events?.dividends ?? {})
-      .map((paid) => ({ date: dayOf(paid.date), amount: unmerged(dayOf(paid.date), Number(paid.amount)) }))
+    const only = (part: "split" | "spinOff") => changes.filter((change) => change[part] !== 1).map((change) => ({ date: change.date, ratio: change[part] }));
+    const unmerged = (date: string, amount: number) => changes.reduce((sum, { date: on, merged }) => (on > date ? sum * merged : sum), amount);
+    const spinOffs = only("spinOff");
+    const paidOut = Object.values<any>(result?.events?.dividends ?? {}).map((paid) => ({ date: dayOf(paid.date), amount: Number(paid.amount) }));
+    // Dividends from before a spin-off are lowered with the prices, which leaves odd fractions of a cent. AT&T's weren't.
+    const beforeSpinOff = paidOut.filter((paid) => spinOffs.some((spinOff) => spinOff.date > paid.date));
+    const wereLeftAlone = beforeSpinOff.every(({ amount }) => Math.abs(amount * 1000 - Math.round(amount * 1000)) < 1e-6);
+    const lowered = (date: string, amount: number) => (wereLeftAlone ? spinOffs.reduce((sum, spinOff) => (spinOff.date > date ? sum / spinOff.ratio : sum), amount) : amount);
+    const dividends = paidOut
+      .map(({ date, amount }) => ({ date, amount: lowered(date, unmerged(date, amount)) }))
       .filter((paid) => paid.amount > 0)
       .sort((a, b) => a.date.localeCompare(b.date));
-    return { closes: [...byDay].map(([date, close]) => ({ date, close: unmerged(date, close) })), splits: only(true), spinOffs: only(false), dividends };
+    return { closes: [...byDay].map(([date, close]) => ({ date, close: unmerged(date, close) })), splits: only("split"), spinOffs, dividends };
   });
   dailyCache.set(key, { at: Date.now(), history });
   return history;
@@ -226,8 +243,8 @@ export async function fetchAllSplits(yahooSymbol: string): Promise<StockSplit[] 
   const result = await fetchChart(yahooSymbol, "range=max&interval=3mo&events=split", 8000);
   if (!result) return null;
   return Object.values<any>(result.events?.splits ?? {})
-    .filter((split) => isRealSplit(split.numerator, split.denominator))
-    .map((split) => ({ date: tradingDay(split.date, result.meta.exchangeTimezoneName), ratio: split.numerator / split.denominator }));
+    .map((split) => ({ date: tradingDay(split.date, result.meta.exchangeTimezoneName), ratio: partsOfSplit(split.numerator, split.denominator, CANADIAN_LISTING.test(yahooSymbol)).split }))
+    .filter((split) => split.ratio !== 1);
 }
 
 export type Listing = { symbol: string; name: string; sector: string; exchange: string; currency: Currency };

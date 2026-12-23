@@ -4,7 +4,7 @@ import type { User } from "@supabase/supabase-js";
 import { MAX_STOCKS } from "./constants";
 import type { DailyClose } from "./attribution";
 import { localCurrency, tradesIn } from "./currency";
-import type { Imported, PastPrice } from "./importTrades";
+import type { PastPrice } from "./importTrades";
 import { adjustForSplits, dayOfTrade, inOrder, depositsFor, lowestCash, roundPrice, settle, signedShares, STARTING_CASH, tradeProblem, type Payment, type Trade } from "./ledger";
 import { isMarketOpen } from "./marketHours";
 import { buildSampleTrades, sampleSymbols } from "./samplePortfolio";
@@ -96,8 +96,11 @@ class StockStore {
   user = signal<User | null>(null);
   /** Signed in, but looking at the portfolio kept in this browser */
   showsLocal = signal(false);
-  /** Whether the portfolio on screen is the one in the database, which can only be changed by trading now */
-  inAccount = computed(() => this.user.value !== null && !this.showsLocal.value);
+  ownsAccount = computed(() => this.user.value !== null && !this.showsLocal.value);
+  /** Whether the database has the `portfolios` table, which keeps everything the browser does */
+  private isSynced = signal(false);
+  /** Whether the portfolio on screen is one of the older accounts, which can only be changed by trading now */
+  inAccount = computed(() => this.ownsAccount.value && !this.isSynced.value);
   isAuthModalOpen = signal(false);
   isPasswordRecovery = signal(false);
   isTradeModalOpen = signal(false);
@@ -252,7 +255,7 @@ class StockStore {
     this.isSyncing.value = false;
     if (this.syncFailed.value) return;
     this.lastQuotesAt.value = new Date();
-    if (this.sampleFailed.value && !this.inAccount.value) void this.loadSample();
+    if (this.sampleFailed.value && !this.ownsAccount.value) void this.loadSample();
   }
 
   private async syncNew(stocks: Stock[]) {
@@ -346,9 +349,10 @@ class StockStore {
   async loadSample() {
     this.isAccountLoading.value = true;
     const currency = this.displayCurrency.value;
+    const wasSignedIn = this.ownsAccount.value;
     const trades = await buildSampleTrades(currency);
     // Signed in while the sample was loading
-    if (this.inAccount.value) return;
+    if (this.ownsAccount.value !== wasSignedIn) return;
     this.showGuest({ trades: trades ?? [], isSample: trades !== null, cash: { amount: STARTING_CASH, currency } });
     this.sampleFailed.value = trades === null;
     this.isAccountLoading.value = false;
@@ -397,17 +401,18 @@ class StockStore {
     return ["Date,Symbol,Action,Quantity,Price,Currency", ...lines].join("\n");
   }
 
-  /** `adds` keeps the trades already here, for people with more than one broker. */
-  async importTrades({ trades: found }: Pick<Imported, "trades">, adds = false) {
-    const keyOf = (trade: Trade) => [dayOfTrade(trade), trade.symbol, trade.trade_type, trade.quantity, trade.price].join();
-    const before = adds ? this.rawTrades.value : [];
-    // The same file read twice shouldn't count twice, but two equal trades in one file are two trades
-    const here = new Set(before.map(keyOf));
-    const fresh = found.map(({ warning, isFarOff, paid, currency, ...trade }) => ({ ...trade, id: crypto.randomUUID() })).filter((trade) => !here.has(keyOf(trade)));
-    if (adds && fresh.length === 0) return this.showToast("Those trades are all here already.");
-    const trades: Trade[] = [...before, ...fresh];
-    const currency = this.currency.value;
-    const cash = adds ? this.startedWith.value : { amount: 0, currency, isFunded: true };
+  /** The trades as they were made, for a file to be added to */
+  ownTrades = computed(() => (this.isSample.value ? [] : this.rawTrades.value));
+
+  /** Takes the whole portfolio as it should be, `added` of its trades being new. */
+  async importTrades(imported: Trade[], added: number, adds: boolean) {
+    const kept = new Set(this.rawTrades.value);
+    const trades = imported.map((trade): Trade => {
+      if (adds && kept.has(trade)) return trade;
+      const { created_at, symbol, trade_type, quantity, price, usd, isTransfer } = trade;
+      return { id: crypto.randomUUID(), created_at, symbol, trade_type, quantity, price, usd, ...(isTransfer && { isTransfer }) };
+    });
+    const cash = adds ? this.startedWith.value : { amount: 0, currency: this.currency.value, isFunded: true };
     // The starter list is only an example, so it makes way for the real thing
     if (read<boolean>(STARTER_KEY)) {
       const symbols = new Set(trades.map((trade) => trade.symbol));
@@ -416,7 +421,7 @@ class StockStore {
     }
     // Sold stocks need their sector too, to split what they did while they were held
     await this.listStocks(trades.map((trade) => trade.symbol));
-    this.replaceGuest({ trades, isSample: false, cash }, `${adds ? "Added" : "Imported"} ${fresh.length} ${fresh.length === 1 ? "trade" : "trades"}.`);
+    this.replaceGuest({ trades, isSample: false, cash }, `${adds ? "Added" : "Imported"} ${added} ${added === 1 ? "trade" : "trades"}.`);
   }
 
   /** Swaps in another portfolio, with a way back to the one it replaces. */
@@ -444,7 +449,46 @@ class StockStore {
   }
 
   private saveGuest() {
-    write(GUEST_KEY, this.guestAccount());
+    if (this.ownsAccount.value) this.saveAccount();
+    else write(GUEST_KEY, this.guestAccount());
+  }
+
+  /** Counts the saves, so a stale tab can't overwrite a newer portfolio. 0 is one that was never saved. */
+  private accountVersion = 0;
+  private saving = Promise.resolve();
+  private saveAccount() {
+    const id = this.user.value!.id;
+    const data = this.guestAccount();
+    this.saving = this.saving.then(async () => {
+      if (this.user.value?.id !== id) return;
+      const version = this.accountVersion + 1;
+      const table = supabase.from("portfolios");
+      const { data: saved, error } = await (version === 1
+        ? table.insert({ user_id: id, data, version }).select("version")
+        : table.update({ data, version, updated_at: new Date().toISOString() }).eq("user_id", id).eq("version", version - 1).select("version"));
+      if (this.user.value?.id !== id) return;
+      if (error && error.code !== "23505") return this.showToast("That couldn’t be saved to your account. Your next change will try again.");
+      if (!error && saved?.length) {
+        this.accountVersion = version;
+        return;
+      }
+      if (this.ownsAccount.value) await this.loadAccountTrades();
+      this.showToast("Your portfolio changed on another device, so this is the latest one. Make that change again.");
+    });
+  }
+
+  /** The visitor's own trades in this browser, which a new account can start from. */
+  localTrades = () => {
+    const saved = read<GuestAccount>(GUEST_KEY);
+    return saved && !saved.isSample && saved.trades.length > 0 ? saved : null;
+  };
+  copyLocalTrades() {
+    const saved = this.localTrades();
+    if (!saved) return;
+    this.showGuest(saved);
+    this.saveGuest();
+    void this.listHoldings();
+    this.showToast("Copied to your account.");
   }
 
   private async loadAccount() {
@@ -457,20 +501,39 @@ class StockStore {
   private async loadAccountTrades() {
     const id = this.user.value?.id;
     if (!id) return;
+    const portfolio = await supabase.from("portfolios").select("data,version").eq("user_id", id).maybeSingle();
+    if (this.user.value?.id !== id || !this.ownsAccount.value) return;
+    const hasTable = !["PGRST205", "42P01"].includes(portfolio.error?.code ?? "");
+    if (portfolio.error && hasTable) {
+      this.accountFailed.value = true;
+      return;
+    }
+    if (portfolio.data) {
+      this.accountFailed.value = false;
+      this.sampleFailed.value = false;
+      this.accountCash.value = null;
+      this.accountVersion = portfolio.data.version;
+      this.isSynced.value = true;
+      this.showGuest(portfolio.data.data as GuestAccount);
+      return;
+    }
     const [profile, transactions] = await Promise.all([
       supabase.from("profiles").select("cash_balance").eq("id", id).single(),
       supabase.from("transactions").select("*").eq("user_id", id).order("created_at", { ascending: true }),
     ]);
-    if (this.user.value?.id !== id || !this.inAccount.value) return;
+    if (this.user.value?.id !== id || !this.ownsAccount.value) return;
     if (profile.error || transactions.error) {
       this.accountFailed.value = true;
       return;
     }
     this.accountFailed.value = false;
-    this.isSample.value = false;
-    this.startedWith.value = CASH_IN_CAD;
-    this.rawTrades.value = (transactions.data ?? []).map((row) => ({ ...row, quantity: Number(row.quantity), price: Number(row.price) }) as Trade);
-    this.accountCash.value = Number(profile.data?.cash_balance ?? STARTING_CASH);
+    this.sampleFailed.value = false;
+    // Trades from before the portfolios table carry over, and are saved there with the next change
+    this.accountVersion = 0;
+    this.isSynced.value = hasTable;
+    const trades = (transactions.data ?? []).map(({ id, created_at, symbol, trade_type, quantity, price }): Trade => ({ id: String(id), created_at, symbol, trade_type, quantity: Number(quantity), price: Number(price) }));
+    this.showGuest({ trades, isSample: false, cash: CASH_IN_CAD });
+    this.accountCash.value = hasTable ? null : Number(profile.data?.cash_balance ?? STARTING_CASH);
   }
 
   private async loadAccountWatchlist() {

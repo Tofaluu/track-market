@@ -1,5 +1,6 @@
+import type { Trade } from "./ledger";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildTrades, readTrades } from "./importTrades";
+import { buildTrades, combine, readTrades } from "./importTrades";
 import type { Currency } from "./stocks";
 
 describe("readTrades", () => {
@@ -144,9 +145,11 @@ describe("buildTrades", () => {
     });
     const row = (date: string, trade_type: "BUY" | "SELL", quantity: number) => ({ date, symbol: "KO", trade_type, quantity, price: 60, currency: "USD" as const });
     // 50 shares, doubled by a split from before the daily prices start
-    const { trades, skipped } = await buildTrades([row("2014-03-03", "BUY", 50), row("2025-01-06", "SELL", 104.312)], new Date("2026-01-05"));
-    expect(trades).toMatchObject([{ quantity: 100, usd: 50, warning: expect.stringContaining("before the prices start") }, { trade_type: "SELL", quantity: expect.closeTo(100, 9) }]);
-    expect(skipped).toEqual(["4.312 KO (sold more than the file shows being bought)"]);
+    const { trades, skipped, splits } = await buildTrades([row("2014-03-03", "BUY", 50), row("2025-01-06", "SELL", 104.312)], new Date("2026-01-05"));
+    expect(skipped).toEqual([]);
+    const combined = combine([], trades, splits);
+    expect(combined.trades).toMatchObject([{ quantity: 100, usd: 50, warning: expect.stringContaining("before the prices start") }, { trade_type: "SELL", quantity: expect.closeTo(100, 9) }]);
+    expect(combined.leftOut).toEqual(["4.312 KO (sold more than the file shows being bought)"]);
   });
 
   it("finds a company under the letters it has now, but only for trades from before the change", async () => {
@@ -174,7 +177,7 @@ describe("buildTrades", () => {
       return new Response(JSON.stringify({ chart: { result: [{ meta, timestamp, events, indicators: { quote: [{ close }] } }] } }));
     });
     const row = (symbol: string, trade_type: "BUY" | "SELL", quantity: number, price?: number, currency?: Currency, date = "2025-03-04") => ({ date, symbol, trade_type, quantity, price, currency });
-    const { trades, skipped } = await buildTrades(
+    const { trades, skipped, splits } = await buildTrades(
       [
         row("RY", "BUY", 10, 12, "USD"),
         row("SPLT", "BUY", 1),
@@ -191,8 +194,10 @@ describe("buildTrades", () => {
     // SPLT closed at 12 in today's shares, which was 48 for one of the shares of that day
     expect(of("SPLT").map((trade) => trade.usd)).toEqual([48, 25]);
     expect(of("PEP")[0].warning).toContain("closed at 12.00 USD");
-    expect(trades).toHaveLength(4);
-    expect(skipped).toEqual(["NOPE (no prices: taken over, delisted, or not a US or Canadian stock)", "3 KO (sold more than the file shows being bought)"]);
+    expect(skipped).toEqual(["NOPE (no prices: taken over, delisted, or not a US or Canadian stock)"]);
+    const combined = combine([], trades, splits);
+    expect(combined.trades).toHaveLength(4);
+    expect(combined.leftOut).toEqual(["3 KO (sold more than the file shows being bought)"]);
   });
 
   it("tells AT&T from Telus by the price paid, and puts weekend dates on the last trading day", async () => {
@@ -210,4 +215,47 @@ describe("buildTrades", () => {
     expect(american).toMatchObject({ symbol: "T.US", usd: 28.1, created_at: "2025-06-13T20:00:00.000Z" });
     expect((await buildTrades([row(20.9)], now)).trades[0]).toMatchObject({ symbol: "T", price: 20.9 });
   });
+});
+
+describe("combine", () => {
+  let next = 0;
+  const trade = (day: string, trade_type: "BUY" | "SELL", quantity: number, more: Partial<Trade> = {}): Trade => ({ id: `t${next++}`, created_at: `${day}T20:00:00.000Z`, symbol: "NVDA", trade_type, quantity, price: 140, usd: 100, ...more });
+  const moved = (day: string, side: "BUY" | "SELL", quantity: number) => trade(day, side, quantity, { isTransfer: true });
+  const left = (trades: Trade[]) => trades.reduce((sum, { trade_type, quantity }) => sum + (trade_type === "BUY" ? quantity : -quantity), 0);
+
+  it("follows shares from one broker to another, whichever file comes first", () => {
+    const first = [trade("2025-01-06", "BUY", 10), moved("2025-03-03", "SELL", 10)];
+    const second = [moved("2025-03-07", "BUY", 10), trade("2025-06-02", "SELL", 10, { price: 200 })];
+    const alone = combine([], first, {});
+    expect(left(alone.trades)).toBe(10);
+    expect(alone.notes[0]).toContain("still count as yours");
+    for (const both of [combine(alone.trades, second, {}), combine(combine([], second, {}).trades, first, {}), combine([], [...first, ...second], {})]) {
+      expect(both.trades.map((kept) => [kept.trade_type, kept.isTransfer ?? false])).toEqual([["BUY", false], ["SELL", false]]);
+      expect(both.leftOut).toEqual([]);
+    }
+  });
+
+  it("sells shares bought at another broker", () => {
+    const here = [trade("2025-01-06", "BUY", 10)];
+    expect(left(combine(here, [trade("2025-06-02", "SELL", 4)], {}).trades)).toBe(6);
+    // Four of today's shares, when each of the ten became four
+    expect(combine(here, [trade("2025-06-02", "SELL", 40)], { NVDA: [{ date: "2025-03-03", ratio: 4 }] }).leftOut).toEqual([]);
+  });
+
+  it("counts a trade that's already here once, unless it was in another account", () => {
+    const here = [trade("2025-01-06", "BUY", 10)];
+    const file = [trade("2025-01-06", "BUY", 10), trade("2025-01-06", "BUY", 10)];
+    expect(combine(here, file, {})).toMatchObject({ added: 1, repeats: 1 });
+    expect(combine(here, file, {}, true).added).toBe(2);
+  });
+
+  it("keeps shares moved in from a broker it knows nothing about", () => {
+    expect(left(combine([trade("2025-01-06", "BUY", 3)], [moved("2025-03-03", "BUY", 10)], {}).trades)).toBe(10);
+    expect(left(combine([], [moved("2025-03-03", "BUY", 10)], {}).trades)).toBe(10);
+  });
+});
+
+it("reads which way shares moved from the words, the code or the sign", () => {
+  const sides = (rows: string) => readTrades(`Date,Action,Symbol,Quantity\n${rows}`).rows.map((row) => [row.trade_type, row.isTransfer]);
+  expect(sides("2025-01-06,TRANSFER_IN,KO,5\n2025-01-07,Transfer Out,KO,5\n2025-01-08,TF6,KO,-5\n2025-01-09,ACATI,KO,5")).toEqual([["BUY", true], ["SELL", true], ["SELL", true], ["BUY", true]]);
 });

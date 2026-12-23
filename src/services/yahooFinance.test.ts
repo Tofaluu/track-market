@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fetchDailyCloses, fetchHeadlines, fetchPriceChart, fetchQuote, formatYahooSymbol, searchListings } from "./yahooFinance";
+import { fetchDailyCloses, fetchHeadlines, fetchPriceChart, fetchQuote, formatYahooSymbol, partsOfSplit, searchListings } from "./yahooFinance";
 
 const reply = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
 const chart = (meta: Record<string, unknown>, closes: (number | null)[] = [], timestamps: number[] = []) =>
@@ -113,4 +113,14 @@ it("fetchHeadlines keeps only safe links about the company, newest first", async
   const story = (title: string, providerPublishTime: number, relatedTickers: string[], link = "https://finance.yahoo.com/a") => ({ title, providerPublishTime, relatedTickers, link, publisher: "Reuters" });
   respond(reply({ news: [story("Nvidia old", 1, ["NVDA"]), story("other", 5, ["AMD"]), story("Nvidia new", 3, ["AMD", "NVDA"]), story("Asian markets rise", 6, ["NVDA"]), story("Nvidia bad", 4, ["NVDA"], "javascript:alert(1)")] }));
   expect((await fetchHeadlines("NVDA", "NVIDIA")).map((headline) => headline.title)).toEqual(["Nvidia new", "Nvidia old"]);
+});
+
+it("tells splits, spin-offs and merged fund units apart, even two on one day", () => {
+  const parts = (to: number, from: number, isCanadian = false) => partsOfSplit(to, from, isCanadian);
+  expect(parts(10, 1)).toEqual({ split: 10, spinOff: 1, merged: 1 });
+  expect(parts(1253, 1000)).toEqual({ split: 1, spinOff: 1.253, merged: 1 });
+  expect(parts(994, 1000, true)).toEqual({ split: 1, spinOff: 1, merged: 0.994 });
+  // Honeywell in 2026 and DuPont in 2019
+  expect(parts(1907, 2000)).toMatchObject({ split: 0.5, spinOff: expect.closeTo(1.907, 9) });
+  expect(parts(4725, 10000)).toMatchObject({ split: 1 / 3, spinOff: expect.closeTo(1.4175, 9) });
 });

@@ -61,7 +61,7 @@ flowchart LR
 - **The parts must add up.** A test buys and sells two stocks in two currencies over 300 days and checks that the parts equal the account's gain to the cent.
 - **The market calendar is worked out, not looked up.** [`marketHours.ts`](src/marketHours.ts) covers New York holidays and early closes, tested against the exchange's published 2026 and 2027 calendars.
 - **No made-up numbers.** Rows show a placeholder until a real price arrives, and a portfolio missing one price shows an error rather than a wrong total. Yahoo leaves the newest day out of its daily history until the next morning, so it's filled in from the live quote.
-- **No server of my own.** It's a static site. Signed-in trades are checked and settled by a Postgres trigger. The browser supplies the trade price, which is fine for paper money but wouldn't be for real money. The trigger and the proxy live in their own dashboards and aren't in this repo yet.
+- **No server of my own.** It's a static site. A signed-in portfolio is one row that only its owner can read or change ([`supabase/portfolios.sql`](supabase/portfolios.sql)), with a version number so a stale tab can't overwrite a newer one. Where that table hasn't been added yet, accounts fall back to the first design: a table of trades settled by a Postgres trigger. The trigger and the proxy live in their own dashboards and aren't in this repo yet.
 
 Built with Preact, Signals, TypeScript, Vite and Tailwind CSS. The charts are hand-written SVG. [`DESIGN.md`](DESIGN.md) has the visual rules.
 
@@ -76,7 +76,7 @@ npm install
 npm run dev
 ```
 
-Everything except signing in works straight away. For accounts, copy `.env.local.example` to `.env.local` and add a Supabase URL and publishable key.
+Everything except signing in works straight away. For accounts, copy `.env.local.example` to `.env.local` and add a Supabase URL and publishable key, then run [`supabase/portfolios.sql`](supabase/portfolios.sql) in its SQL editor.
 
 ```bash
 npm test           # the split, ledger, calendar, and recorded Yahoo replies

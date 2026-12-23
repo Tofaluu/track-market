@@ -11,6 +11,8 @@ export type Trade = {
   price: number;
   /** The same in USD. Accounts in the database don't keep it. */
   usd?: number;
+  /** Moved in from another broker rather than bought */
+  isTransfer?: boolean;
   /** Why it was bought, in the buyer's words */
   reason?: string;
 };

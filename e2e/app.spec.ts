@@ -137,7 +137,7 @@ test("a broker's file becomes a portfolio, and the sample can be brought back", 
   await openApp(page);
   await page.getByRole("button", { name: "Import my trades" }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByLabel("Trades as CSV").fill("Date,Symbol,Action,Quantity,Price,Currency\n2026-03-04,NVDA,Buy,10,100,USD\n2026-09-02,KO,Buy,2.5,80,USD\n2026-09-03,KO,Dividend,,,USD\n2026-10-01,XYZ,Sell,5,10,USD");
+  await dialog.getByLabel("Trades as CSV").fill("Date,Symbol,Action,Quantity,Price,Currency\n2026-03-04,NVDA,Buy,10,100,USD\n2026-09-02,KO,Buy,2.5,80,USD\n2026-09-03,KO,Dividend,,,USD\n2026-10-01,XYZ,Sell,5,,USD");
   await dialog.getByRole("button", { name: "Read trades" }).click();
   await expect(dialog).toContainText("2 trades in 2 stocks. Check the 2 marked below first.");
   await expect(dialog).toContainText("XYZ (sold more than the file shows being bought)");
