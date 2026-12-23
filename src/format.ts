@@ -57,3 +57,6 @@ export function companyName(name: string): string {
     .replace(/,? (Inc|Corporation|Corp|Holdings?|Company|Ltd|N\.V|PLC)\.?$/i, "")
     .trim();
 }
+
+/** Nvidia’s, but Devices’ */
+export const possessive = (name: string) => `${name}${/s$/i.test(name) ? "’" : "’s"}`;

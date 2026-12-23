@@ -1,5 +1,5 @@
 // The paper-trading account: some starting cash and a list of trades. Everything else is worked out from the trades.
-export const STARTING_CASH_CAD = 100_000;
+export const STARTING_CASH = 100_000;
 
 export type Trade = {
   id: string;
@@ -9,9 +9,10 @@ export type Trade = {
   quantity: number;
   /** Per share, in CAD, rounded to the cent */
   price: number;
+  /** The same in USD. Accounts in the database don't keep it. */
+  usd?: number;
 };
 
-/** `average_cost` is per share in CAD. */
 export type Position = { symbol: string; quantity: number; average_cost: number };
 
 export const roundCents = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
@@ -30,7 +31,7 @@ export const inOrder = (trades: Trade[]) =>
 const DUST = 1e-6;
 
 /** Cash and positions after every trade. */
-export function settle(trades: Trade[], startingCash = STARTING_CASH_CAD): { cash: number; positions: Position[] } {
+export function settle(trades: Trade[], startingCash = STARTING_CASH): { cash: number; positions: Position[] } {
   let cash = startingCash;
   const held = new Map<string, Position>();
   for (const trade of inOrder(trades)) {
@@ -47,21 +48,21 @@ export function settle(trades: Trade[], startingCash = STARTING_CASH_CAD): { cas
 }
 
 /** Restates trades in today's shares: 10 shares bought at $1,200 before a 10-for-1 split become 100 at $120. */
-export function adjustForSplits(trades: Trade[], splits: Record<string, { date: string; ratio: number }[]>): Trade[] {
+export function adjustForSplits<T extends Trade>(trades: T[], splits: Record<string, { date: string; ratio: number }[]>): T[] {
   return trades.map((trade) => {
     const ratio = (splits[trade.symbol] ?? []).filter((split) => split.date > dayOfTrade(trade)).reduce((product, split) => product * split.ratio, 1);
-    return ratio === 1 ? trade : { ...trade, quantity: trade.quantity * ratio, price: trade.price / ratio };
+    return ratio === 1 ? trade : { ...trade, quantity: trade.quantity * ratio, price: trade.price / ratio, usd: trade.usd && trade.usd / ratio };
   });
 }
 
 /** The lowest the cash gets, which a trade placed in the past can push below zero long before today. */
-export function lowestCash(trades: Trade[], startingCash = STARTING_CASH_CAD): number {
+export function lowestCash(trades: Trade[], startingCash = STARTING_CASH): number {
   let cash = startingCash;
   return inOrder(trades).reduce((lowest, trade) => Math.min(lowest, (cash -= signedShares(trade) * trade.price)), startingCash);
 }
 
 /** Why a trade can't go through, or null when it can. */
-export function tradeProblem(trades: Trade[], trade: Trade, startingCash = STARTING_CASH_CAD): string | null {
+export function tradeProblem(trades: Trade[], trade: Trade, startingCash = STARTING_CASH): string | null {
   if (!(trade.quantity > 0)) return "Enter how many shares.";
   if (!(trade.price > 0)) return "There’s no price for this stock yet.";
   const isPast = trades.some((other) => other.created_at > trade.created_at);

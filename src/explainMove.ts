@@ -1,6 +1,7 @@
 // Puts a split move into a sentence or two.
 import type { Split, Stretch } from "./attribution";
 import type { Benchmarks } from "./benchmarks";
+import { possessive } from "./format";
 import { totalOf, type MoneyParts } from "./portfolioMove";
 
 type Explained = Split & { usual: number };
@@ -8,7 +9,7 @@ type Explained = Split & { usual: number };
 export const formatPart = (part: number) => `${part >= 0 ? "+" : "−"}${Math.abs(part * 100).toFixed(1)}%`;
 
 /** Names are written to start a row; mid-sentence only proper nouns keep their capital. */
-const midSentence = (name: string) => (/^(Canadian|Bitcoin)/.test(name) ? name : name[0].toLowerCase() + name.slice(1));
+export const midSentence = (name: string) => (/^(Canadian|Bitcoin)/.test(name) ? name : name[0].toLowerCase() + name.slice(1));
 
 /** The part that did most to push a move its way, or null when two did about as much. */
 function mainCause<T extends { size: number }>(parts: T[], direction: number): T | null {
@@ -34,7 +35,7 @@ export function explainMove(split: Explained, company: string, benchmarks: Bench
   const cause = percent === "0.0" ? "" : (main?.text ?? "with no single cause");
 
   const strays = Math.abs(split.own) / (split.usual || Infinity);
-  const ownPart = `${company}’s own part`;
+  const ownPart = `${possessive(company)} own part`;
   const detail =
     strays >= 3
       ? `${ownPart} is far bigger than usual, so look for company news.`
@@ -47,15 +48,14 @@ export function explainMove(split: Explained, company: string, benchmarks: Bench
 
 /** What the market itself did beside the stock's share of it, since one stock can swing twice as hard as the other. */
 export function describeFollowing(split: Stretch, company: string, benchmarks: Benchmarks): string {
-  const { marketMove, market } = split;
+  const { marketMove, follows } = split;
   const itself = `${benchmarks.market.name} itself ${Math.abs(marketMove) < 0.0005 ? "was flat" : `${marketMove > 0 ? "rose" : "fell"} ${Math.abs(marketMove * 100).toFixed(1)}%`}`;
-  const times = market / marketMove;
-  if (Math.abs(marketMove) < 0.003 || times < 0) return `${itself}.`;
-  return `${itself}. ${company} usually moves ${times > 0.9 && times < 1.1 ? "about as much" : `about ${times.toFixed(1)} times as much`}.`;
+  if (follows < 0.1) return `${itself}. ${company} doesn’t usually follow it.`;
+  return `${itself}. ${company} usually moves ${follows > 0.9 && follows < 1.1 ? "about as much" : `about ${follows.toFixed(1)} times as much`}.`;
 }
 
 /** The same for a whole portfolio, in dollars. `money` writes an amount without its sign. */
-export function explainPortfolio(parts: MoneyParts, before: number, when: string, money: (amount: number) => string): string {
+export function explainPortfolio(parts: MoneyParts, before: number, when: string, money: (amount: number) => string, currency = "the US dollar"): string {
   const total = totalOf(parts);
   if (Math.abs(total) < 0.5) return `Flat ${when}.`;
   const main = mainCause(
@@ -63,7 +63,7 @@ export function explainPortfolio(parts: MoneyParts, before: number, when: string
       { size: parts.market, text: "mostly the market" },
       { size: parts.sector, text: "mostly the sectors you’re in" },
       { size: parts.own, text: "mostly your companies themselves" },
-      { size: parts.currency, text: "mostly the US dollar" },
+      { size: parts.currency, text: `mostly ${currency}` },
       { size: parts.timing, text: "mostly the timing of your trades" },
     ],
     Math.sign(total),

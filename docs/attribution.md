@@ -37,17 +37,28 @@ The true figure is probably in between: an average of a few companies is a rough
 
 ## Skill or luck?
 
-"Chance alone would move them that far 71% of the time" compares what your companies added on their own with how much they usually swing on their own, over the same days. It adds up each day's usual swing as if every day and company were independent, and reads the answer off the normal curve.
+"Chance alone would move them that far 76% of the time" compares two things: what your companies added on their own, and how much that part swings from day to day. Every day's own parts are added up across the portfolio first, so companies that move together count as one bet and not several. The total is divided by the size of the daily swings and read off the normal curve.
 
-If that's right, results rarer than 5% should come up about 5% of the time for ordinary companies. On the same 73:
+It answers "how often would random days add up to this much?" It does not say how likely you are to be skilled.
 
-| Stretch | Called under 5% | Under 20% | Under 50% |
-| --- | --- | --- | --- |
-| 21 days | 6.9% | 23.1% | 50.5% |
-| 63 days | 5.9% | 24.0% | 55.7% |
-| 126 days | 7.8% | 23.7% | 55.7% |
+If it's right, blind picks should come out rarer than 5% about 5% of the time. The script picks portfolios at random from the 73 companies, 2,000 times for each row:
 
-So it's a little too quick to call something unusual, because real prices have more extreme days than the normal curve expects. Read 4% as "worth a look", not proof.
+| Picked blindly | Stretch | Called under 5% | Under 20% | Under 50% |
+| --- | --- | --- | --- | --- |
+| 1 company | 126 days | 5.4% | 19.9% | 52.1% |
+| 6 companies | 63 days | 5.7% | 22.9% | 55.6% |
+| 6 companies | 126 days | 4.5% | 21.3% | 49.9% |
+| 6 companies | 250 days | 4.4% | 20.8% | 49.4% |
+| 6 in one sector | 63 days | 9.3% | 26.5% | 57.3% |
+| 6 in one sector | 126 days | 8.5% | 26.6% | 52.8% |
+
+It holds for ordinary portfolios. For one crowded into a single sector it's too quick to call a result unusual. All the picks share the same 18 months, so these are not 2,000 independent tests.
+
+An earlier version added up each company's usual swing as if they were all independent. It called 14% of single-sector portfolios unusual over 126 days, which is why it was replaced.
+
+## What it rides on
+
+The app replays the past year with today's holdings and splits each day as above. A source's share is how much it moves together with the whole portfolio, divided by the portfolio's own variance, so the shares add up to 100%. The "10% drop" figure is the average of how strongly each stock follows its market, weighted by what it's worth. Exchange rates and cash are left out.
 
 ## What it can't tell you
 

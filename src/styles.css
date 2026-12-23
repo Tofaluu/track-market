@@ -25,6 +25,9 @@
 
   --color-up: oklch(0.70 0.145 158);
   --color-down: oklch(0.70 0.17 17);
+  --color-market: #6b9cf0;
+  --color-sector: #d8a545;
+  --color-company: #eef0f3;
 
   --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
 }

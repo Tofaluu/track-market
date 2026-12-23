@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildTrades, readTrades } from "./importTrades";
+import type { Currency } from "./stocks";
 
 describe("readTrades", () => {
   it("reads a plain file and leaves out what isn't a trade", () => {
@@ -14,6 +15,34 @@ describe("readTrades", () => {
   it("copes with quoted cells, notes above the header, negative shares and amounts instead of prices", () => {
     const { rows } = readTrades('"Account, main"\r\n"Transaction Date","Type","Symbol","Description","Quantity","Net Amount"\r\n"02/28/2025","Sold","AAPL","Apple ""Inc"", common","-10","(2,418.40)"');
     expect(rows).toEqual([{ date: "2025-02-28", symbol: "AAPL", trade_type: "SELL", quantity: 10, price: 241.84, currency: undefined }]);
+  });
+
+  const first = (file: string) => readTrades(file).rows[0];
+
+  it("reads the layouts of common brokers", () => {
+    const nvda = { symbol: "NVDA", trade_type: "BUY", quantity: 10, date: "2025-06-12" };
+    expect(first('"Activity Date","Process Date","Settle Date","Instrument","Description","Trans Code","Quantity","Price","Amount"\n"6/12/2025","6/12/2025","6/13/2025","NVDA","NVIDIA\nCUSIP: 67066G104","Buy","10","$144.10","($1,441.00)"')).toMatchObject({ ...nvda, price: 144.1 });
+    expect(first("Run Date,Action,Symbol,Description,Type,Quantity,Price ($),Commission ($),Amount ($),Settlement Date\n06/12/2025,YOU BOUGHT NVIDIA CORP (NVDA) (Cash),NVDA,NVIDIA CORP,Cash,10,144.1,,-1441,06/13/2025")).toMatchObject({ ...nvda, price: 144.1 });
+    expect(first("Trades,Header,DataDiscriminator,Asset Category,Currency,Symbol,Date/Time,Quantity,T. Price,Proceeds\nTrades,Data,Order,Stocks,USD,NVDA,\"2025-06-12, 10:01:02\",10,144.1,-1441\nTrades,SubTotal,,Stocks,USD,NVDA,,10,,-1441")).toMatchObject({ ...nvda, price: 144.1, currency: "USD" });
+    expect(first("Symbol,TradeDate,Buy/Sell,Quantity,TradePrice,CurrencyPrimary\nNVDA,20250612,BUY,10,144.1,USD")).toMatchObject({ ...nvda, price: 144.1 });
+    expect(first("Transaction Date,Settlement Date,Action,Symbol,Description,Quantity,Price,Gross Amount,Net Amount,Currency,Activity Type\n2025-06-12 12:00:00 AM,2025-06-13 12:00:00 AM,Buy,NVDA,NVIDIA,10.00000,144.10,-1441,-1441,USD,Trades")).toMatchObject({ ...nvda, currency: "USD" });
+  });
+
+  it("leaves out orders that never went through, and options", () => {
+    const { rows, ignored } = readTrades("Symbol,Side,Status,Filled,Total Qty,Price,Avg Price,Filled Time\nNVDA,Buy,Filled,10,12,145,144.1,06/12/2025 10:00:00 EDT\nNVDA,Buy,Cancelled,0,5,140,,\nAAPL,Sell,Cancelled,5,5,200,200,06/12/2025 10:00:00 EDT");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ quantity: 10, price: 144.1 });
+    expect(ignored).toBe(2);
+  });
+
+  it("reads negative quantities as sales when there's no action", () => {
+    expect(readTrades("Date,Symbol,Quantity,Price\n2025-01-02,KO,10,60\n2025-02-03,KO,-4,62").rows.map((row) => row.trade_type)).toEqual(["BUY", "SELL"]);
+  });
+
+  it("reads European numbers and dates", () => {
+    expect(first("Date;Symbol;Action;Quantity;Price\n12.06.2025;NVDA;Buy;10;144,10")).toMatchObject({ date: "2025-06-12", price: 144.1 });
+    expect(first("Date;Symbol;Action;Quantity;Price\n12.06.2025;BKNG;Buy;1;5.144,105")).toMatchObject({ price: 5144.105 });
+    expect(first('Date,Symbol,Action,Quantity,Price\n2025-06-12,BKNG,Buy,1,"5,144"')).toMatchObject({ price: 5144 });
   });
 
   it("works out whether the day or the month comes first", () => {
@@ -32,33 +61,51 @@ describe("readTrades", () => {
 describe("buildTrades", () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it("prices trades in CAD, finds the exchange, and starts with just enough cash", async () => {
+  it("prices trades in both currencies and flags ones that look wrong", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
       const symbol = decodeURIComponent(String(url).split("/chart/")[1].split("?")[0]);
-      if (symbol === "NOPE") return new Response("{}", { status: 404 });
+      if (/^NOPE|^(KO|PEP|SPLT)\.TO/.test(symbol)) return new Response("{}", { status: 404 });
       const timestamp = ["2025-01-02", "2025-03-04", "2025-12-01"].map((day) => Date.parse(`${day}T15:00:00Z`) / 1000);
       const close = symbol === "USDCAD=X" ? [1.44, 1.4, 1.38] : [10, 12, 20];
       const events = symbol === "SPLT" ? { splits: { a: { date: timestamp[2], numerator: 4, denominator: 1 } } } : undefined;
       const meta = { regularMarketPrice: close[2], regularMarketTime: timestamp[2], exchangeTimezoneName: "America/New_York" };
       return new Response(JSON.stringify({ chart: { result: [{ meta, timestamp, events, indicators: { quote: [{ close }] } }] } }));
     });
-    const row = (symbol: string, trade_type: "BUY" | "SELL", quantity: number, price?: number, currency?: string, date = "2025-03-04") => ({ date, symbol, trade_type, quantity, price, currency });
-    const { trades, startingCash, skipped } = await buildTrades(
+    const row = (symbol: string, trade_type: "BUY" | "SELL", quantity: number, price?: number, currency?: Currency, date = "2025-03-04") => ({ date, symbol, trade_type, quantity, price, currency });
+    const { trades, skipped } = await buildTrades(
       [
-        row("RY", "BUY", 10, 150, "USD"),
-        row("AC", "BUY", 10, 20, "CAD"),
+        row("RY", "BUY", 10, 12, "USD"),
         row("SPLT", "BUY", 1),
         // Four of today's shares, so all of them
         row("SPLT", "SELL", 4, 25, "USD", "2025-12-01"),
         row("NOPE", "BUY", 1, 5),
-        row("KO", "SELL", 3, 60, "USD"),
+        row("KO", "SELL", 3, 12, "USD"),
+        row("PEP", "BUY", 1, 120, "USD"),
       ],
       new Date("2026-01-05"),
     );
+    const of = (symbol: string) => trades.filter((trade) => trade.symbol === symbol);
+    expect(of("RY.US")[0]).toMatchObject({ price: 16.8, usd: 12 });
     // SPLT closed at 12 in today's shares, which was 48 for one of the shares of that day
-    expect(trades.map(({ symbol, price }) => [symbol, price])).toEqual(expect.arrayContaining([["RY.US", 210], ["AC.TO", 20], ["SPLT", 67.2], ["SPLT", 34.5]]));
+    expect(of("SPLT").map((trade) => trade.usd)).toEqual([48, 25]);
+    expect(of("PEP")[0].warning).toContain("closed at 12.00 USD");
     expect(trades).toHaveLength(4);
-    expect(startingCash).toBe(2100 + 200 + 67.2);
-    expect(skipped).toEqual(["NOPE (not found)", "KO (sold more than the file shows being bought)"]);
+    expect(skipped).toEqual(["NOPE (not a US or Canadian stock)", "KO (sold more than the file shows being bought)"]);
+  });
+
+  it("tells AT&T from Telus by the price paid, and puts weekend dates on the last trading day", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+      const symbol = decodeURIComponent(String(url).split("/chart/")[1].split("?")[0]);
+      const price = { "USDCAD=X": 1.4, T: 28, "T.TO": 21 }[symbol];
+      if (!price) return new Response("{}", { status: 404 });
+      const timestamp = ["2025-06-12", "2025-06-13", "2025-06-16"].map((day) => Date.parse(`${day}T15:00:00Z`) / 1000);
+      const meta = { regularMarketPrice: price, regularMarketTime: timestamp[2], exchangeTimezoneName: "America/New_York" };
+      return new Response(JSON.stringify({ chart: { result: [{ meta, timestamp, indicators: { quote: [{ close: [price, price, price] }] } }] } }));
+    });
+    const row = (price: number) => ({ date: "2025-06-14", symbol: "T", trade_type: "BUY" as const, quantity: 1, price });
+    const now = new Date("2026-01-05");
+    const [american] = (await buildTrades([row(28.1)], now)).trades;
+    expect(american).toMatchObject({ symbol: "T.US", usd: 28.1, created_at: "2025-06-13T20:00:00.000Z" });
+    expect((await buildTrades([row(20.9)], now)).trades[0]).toMatchObject({ symbol: "T", price: 20.9 });
   });
 });

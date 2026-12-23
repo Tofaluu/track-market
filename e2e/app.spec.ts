@@ -139,8 +139,9 @@ test("a broker's file becomes a portfolio, and the sample can be brought back", 
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Trades as CSV").fill("Date,Symbol,Action,Quantity,Price,Currency\n2026-03-04,NVDA,Buy,10,100,USD\n2026-09-02,KO,Buy,2.5,80,USD\n2026-09-03,KO,Dividend,,,USD\n2026-10-01,XYZ,Sell,5,10,USD");
   await dialog.getByRole("button", { name: "Read trades" }).click();
-  await expect(dialog).toContainText("Found 2 trades in 2 stocks.");
+  await expect(dialog).toContainText("2 trades in 2 stocks. Check the 2 marked below first.");
   await expect(dialog).toContainText("XYZ (sold more than the file shows being bought)");
+  await expect(dialog.getByRole("row", { name: /NVDA/ })).toContainText(/closed at [\d.]+ USD that day/);
   await dialog.getByRole("button", { name: "Import", exact: true }).click();
 
   const holdings = page.getByRole("region", { name: "Holdings" });
@@ -150,8 +151,17 @@ test("a broker's file becomes a portfolio, and the sample can be brought back", 
   await page.getByRole("button", { name: "Since start" }).click();
   await expect(page.getByText(/Chance alone would move them that far/)).toBeVisible();
 
-  await page.getByRole("button", { name: "Undo" }).click();
+  // Counting in US dollars gives back the exact price in the file, not one converted twice
+  await page.getByRole("button", { name: "USD", exact: true }).click();
+  await expect(page.getByText("Bought 10 NVIDIA at $100.00")).toBeVisible();
+  await expect(holdings.getByRole("row", { name: /NVDA/ })).toContainText("+20.0%");
+
+  await page.getByRole("button", { name: "Remove this KO trade" }).click();
+  await expect(holdings.getByRole("row", { name: /KO/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "Show the sample" }).click();
   await expect(page.getByText("This is a sample portfolio")).toBeVisible();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(page.getByText("Bought 10 NVIDIA at $100.00")).toBeVisible();
 });
 
 test("a purchase can be dated in the past, at that day's price", async ({ page }) => {
@@ -194,6 +204,23 @@ test("says so when prices can't be reached, instead of showing made-up ones", as
   await expect(page.getByText("Prices aren’t updating.")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Your portfolio couldn’t be loaded" })).toBeVisible();
   await expect(page.locator("aside")).not.toContainText("$");
+});
+
+test.describe("in the United States", () => {
+  test.use({ timezoneId: "America/New_York" });
+
+  test("the account is counted in US dollars", async ({ page }) => {
+    await openApp(page);
+    await expect(page.getByText(/the same money in VT/)).toBeVisible();
+    await page.getByRole("button", { name: "Start empty" }).click();
+    await page.getByRole("button", { name: /^NVDA/ }).click();
+    await page.getByRole("button", { name: "Trade", exact: true }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Buy 1 NVDA" }).click();
+    await page.getByRole("button", { name: /^Portfolio/ }).click();
+    const holdings = page.getByRole("region", { name: "Holdings" });
+    await expect(holdings.getByRole("row", { name: /NVDA/ })).toContainText("$120.00");
+    await expect(holdings.getByRole("row", { name: /Cash/ })).toContainText("$99,880.00");
+  });
 });
 
 test.describe("on a phone", () => {

@@ -40,9 +40,9 @@ export function WhyItMoved({ days, company, benchmarks, when, newsLink, onCopyLi
         <Breakdown
           format={formatPart}
           rows={[
-            { name: benchmarks.market.name, part: split.market },
-            ...(benchmarks.sector ? [{ name: benchmarks.sector.name, part: split.sector }] : []),
-            { name: `${company} itself`, part: split.own, strong: true },
+            { name: benchmarks.market.name, part: split.market, cause: "market" },
+            ...(benchmarks.sector ? [{ name: benchmarks.sector.name, part: split.sector, cause: "sector" as const }] : []),
+            { name: `${company} itself`, part: split.own, cause: "company" },
           ]}
         />
       </div>

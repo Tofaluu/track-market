@@ -2,13 +2,16 @@
 import { computed, effect, signal } from "@preact/signals";
 import type { User } from "@supabase/supabase-js";
 import { MAX_STOCKS } from "./constants";
-import type { Imported } from "./importTrades";
-import { adjustForSplits, roundCents, settle, STARTING_CASH_CAD, tradeProblem, type Trade } from "./ledger";
+import type { DailyClose } from "./attribution";
+import { localCurrency, tradesIn } from "./currency";
+import type { Imported, PastPrice } from "./importTrades";
+import { adjustForSplits, dayOfTrade, inOrder, lowestCash, roundCents, settle, signedShares, STARTING_CASH, tradeProblem, type Trade } from "./ledger";
 import { isMarketOpen } from "./marketHours";
 import { buildSampleTrades, SAMPLE_SYMBOLS } from "./samplePortfolio";
 import { supabase } from "./services/supabase";
 import { fetchDailyCloses, fetchQuotes, searchListings, type Listing, type Quote, type StockSplit, type Timeframe } from "./services/yahooFinance";
-import { getStockExpectedCurrency, type Stock } from "./stocks";
+import { lookup } from "./portfolioMove";
+import { getStockExpectedCurrency, type Currency, type Stock } from "./stocks";
 import { newStock, stockFromSymbol } from "./tickerDatabase";
 
 type Toast = { message: string; undo?: () => void };
@@ -37,7 +40,9 @@ function write(key: string, value: unknown) {
 /** First-time visitors land on a working watchlist instead of an empty one. */
 export const STARTER_SYMBOLS = [...SAMPLE_SYMBOLS, "MSFT", "GOOGL"];
 
-type GuestAccount = { trades: Trade[]; isSample: boolean; startingCash?: number };
+type Cash = { amount: number; currency: Currency };
+type GuestAccount = { trades: Trade[]; isSample: boolean; cash: Cash };
+const CASH_IN_CAD: Cash = { amount: STARTING_CASH, currency: "CAD" };
 
 export type DateRange = { from: string; to: string };
 
@@ -60,7 +65,7 @@ async function findStock(symbol: string): Promise<Stock> {
 
 class StockStore {
   private savedStocks = read<Stock[]>(WATCHLIST_KEY);
-  private savedUi = read<{ displayCurrency?: "CAD" | "USD" }>(UI_KEY);
+  private savedUi = read<{ displayCurrency?: Currency }>(UI_KEY);
   private savedGuest = read<GuestAccount>(GUEST_KEY);
 
   stocks = signal<Stock[]>(Array.isArray(this.savedStocks) ? this.savedStocks : STARTER_SYMBOLS.map(stockFromSymbol));
@@ -79,21 +84,33 @@ class StockStore {
   lastQuotesAt = signal<Date | null>(null);
   syncFailed = signal(false);
   usdToCad = signal<number | null>(null);
+  /** Ten years of exchange rates, replaced once a day rather than with every quote */
+  rates = signal<DailyClose[]>([]);
 
   user = signal<User | null>(null);
   isAuthModalOpen = signal(false);
   isPasswordRecovery = signal(false);
   isTradeModalOpen = signal(false);
   isImportOpen = signal(false);
-  displayCurrency = signal<"CAD" | "USD">(this.savedUi?.displayCurrency ?? "CAD");
+  displayCurrency = signal<Currency>(this.savedUi?.displayCurrency ?? localCurrency());
   toast = signal<Toast | null>(null);
 
   /** As they were made, in the shares of the day */
   private rawTrades = signal<Trade[]>(this.savedGuest?.trades ?? []);
   splits = signal<Record<string, StockSplit[]>>({});
   /** Restated in today's shares, so they line up with today's prices */
-  trades = computed(() => adjustForSplits(this.rawTrades.value, this.splits.value));
-  startingCash = signal(this.savedGuest?.startingCash ?? STARTING_CASH_CAD);
+  private adjustedTrades = computed(() => adjustForSplits(this.rawTrades.value, this.splits.value));
+  /** The currency the account is counted in. Every amount below is in it. */
+  currency = computed<Currency>(() => (this.rates.value.length > 0 ? this.displayCurrency.value : "CAD"));
+  trades = computed(() => tradesIn(this.currency.value, this.adjustedTrades.value, this.currency.value === "CAD" ? [] : this.rates.value));
+  private startedWith = signal<Cash>(this.savedGuest?.cash ?? CASH_IN_CAD);
+  startingCash = computed(() => {
+    const { amount, currency } = this.startedWith.value;
+    if (currency === this.currency.value || this.trades.value.length === 0) return amount;
+    const rate = lookup(this.rates.value)(dayOfTrade(this.trades.value[0]));
+    // Exchange rates moved between trades, so what was just enough in one currency can fall short in the other
+    return Math.max(currency === "USD" ? amount * rate : amount / rate, -lowestCash(this.trades.value, 0));
+  });
   isSample = signal(this.savedGuest?.isSample ?? false);
   /** true while there's no telling yet whether the portfolio is empty */
   isAccountLoading = signal(this.savedGuest === null);
@@ -102,7 +119,7 @@ class StockStore {
   /** The database keeps the cash of a signed-in account; everyone else's is worked out from their trades. */
   private accountCash = signal<number | null>(null);
   private balance = computed(() => settle(this.trades.value, this.startingCash.value));
-  cash = computed(() => this.accountCash.value ?? this.balance.value.cash);
+  cash = computed(() => (this.currency.value === "CAD" ? this.accountCash.value : null) ?? this.balance.value.cash);
   positions = computed(() => this.balance.value.positions);
 
   selectedStock = computed(() => this.stocks.value.find((stock) => stock.symbol === this.selectedSymbol.value) ?? null);
@@ -201,10 +218,14 @@ class StockStore {
   async syncQuotes(): Promise<void> {
     if (this.isSyncing.value || this.stocks.value.length === 0) return;
     this.isSyncing.value = true;
-    const [quotes, rates] = await Promise.all([fetchQuotes(this.stocks.value), fetchDailyCloses("USDCAD=X", "2y")]);
+    const [quotes, rates] = await Promise.all([fetchQuotes(this.stocks.value), fetchDailyCloses("USDCAD=X", "10y")]);
     this.applyQuotes(quotes);
-    if (rates.length > 0) this.usdToCad.value = rates[rates.length - 1].close;
-    this.syncFailed.value = Object.keys(quotes).length === 0;
+    if (rates.length > 0) {
+      const latest = rates[rates.length - 1];
+      this.usdToCad.value = latest.close;
+      if (latest.date !== this.rates.value[this.rates.value.length - 1]?.date) this.rates.value = rates;
+    }
+    this.syncFailed.value = Object.keys(quotes).length === 0 || this.rates.value.length === 0;
     this.isSyncing.value = false;
     if (this.syncFailed.value) return;
     this.lastQuotesAt.value = new Date();
@@ -281,10 +302,11 @@ class StockStore {
 
   async loadSample() {
     this.isAccountLoading.value = true;
-    const trades = await buildSampleTrades();
+    const currency = this.displayCurrency.value;
+    const trades = await buildSampleTrades(currency);
     // Signed in while the sample was loading
     if (this.user.value) return;
-    this.showGuest({ trades: trades ?? [], isSample: trades !== null });
+    this.showGuest({ trades: trades ?? [], isSample: trades !== null, cash: { amount: STARTING_CASH, currency } });
     this.sampleFailed.value = trades === null;
     this.isAccountLoading.value = false;
     if (trades) this.saveGuest();
@@ -292,10 +314,39 @@ class StockStore {
   }
 
   startFresh() {
-    this.replaceGuest({ trades: [], isSample: false }, "Started an empty portfolio.");
+    this.replaceGuest({ trades: [], isSample: false, cash: { amount: STARTING_CASH, currency: this.currency.value } }, "Started an empty portfolio.");
   }
 
-  async importTrades({ trades, startingCash }: Imported) {
+  async showSample() {
+    const before = this.guestAccount();
+    await this.loadSample();
+    if (this.sampleFailed.value) return this.restore(before);
+    this.showToast("Showing the sample.", before.trades.length > 0 ? () => this.restore(before) : undefined);
+  }
+
+  /** Takes back a trade, unless later ones depend on it. */
+  removeTrade(id: string) {
+    const removed = this.adjustedTrades.value.find((trade) => trade.id === id);
+    if (!removed) return;
+    const left = this.adjustedTrades.value.filter((trade) => trade !== removed);
+    let owned = 0;
+    for (const trade of inOrder(left).filter((other) => other.symbol === removed.symbol)) {
+      owned += signedShares(trade);
+      if (owned < -1e-3) return this.showToast(`You sold some of those ${removed.symbol} shares later. Remove that sale first.`);
+    }
+    if (lowestCash(tradesIn(this.currency.value, left, this.rates.value), this.startingCash.value) < -0.005) {
+      return this.showToast("That sale paid for something you bought later. Remove that first.");
+    }
+    const before = this.guestAccount();
+    this.showGuest({ ...before, trades: before.trades.filter((trade) => trade.id !== id), isSample: false });
+    this.saveGuest();
+    this.showToast(`Removed a ${removed.symbol} trade.`, () => this.restore(before));  }
+
+  async importTrades({ trades: found }: Imported) {
+    const trades = found.map(({ warning, paid, currency, ...trade }) => trade);
+    const currency = this.currency.value;
+    // Enough to have paid for everything in the file
+    const cash = { amount: Math.ceil(-lowestCash(tradesIn(currency, adjustForSplits(trades, this.splits.value), this.rates.value), 0) * 100) / 100, currency };
     // The starter list is only an example, so it makes way for the real thing
     if (read<boolean>(STARTER_KEY)) {
       const symbols = new Set(trades.map((trade) => trade.symbol));
@@ -304,7 +355,7 @@ class StockStore {
     }
     // Sold stocks need their sector too, to split what they did while they were held
     await this.listStocks(trades.map((trade) => trade.symbol));
-    this.replaceGuest({ trades, isSample: false, startingCash }, `Imported ${trades.length} ${trades.length === 1 ? "trade" : "trades"}.`);
+    this.replaceGuest({ trades, isSample: false, cash }, `Imported ${trades.length} ${trades.length === 1 ? "trade" : "trades"}.`);
   }
 
   /** Swaps in another portfolio, with a way back to the one it replaces. */
@@ -313,19 +364,22 @@ class StockStore {
     this.showGuest(next);
     this.sampleFailed.value = false;
     this.saveGuest();
-    this.showToast(message, before.trades.length > 0 ? () => {
-      this.showGuest(before);
-      this.saveGuest();
-      void this.listHoldings();
-    } : undefined);
+    this.showToast(message, before.trades.length > 0 ? () => this.restore(before) : undefined);
   }
 
-  private guestAccount = (): GuestAccount => ({ trades: this.rawTrades.value, isSample: this.isSample.value, startingCash: this.startingCash.value });
+  private restore(account: GuestAccount) {
+    this.sampleFailed.value = false;
+    this.showGuest(account);
+    this.saveGuest();
+    void this.listHoldings();
+  }
 
-  private showGuest({ trades, isSample, startingCash = STARTING_CASH_CAD }: GuestAccount) {
+  private guestAccount = (): GuestAccount => ({ trades: this.rawTrades.value, isSample: this.isSample.value, cash: this.startedWith.value });
+
+  private showGuest({ trades, isSample, cash }: GuestAccount) {
     this.rawTrades.value = trades;
     this.isSample.value = isSample;
-    this.startingCash.value = startingCash;
+    this.startedWith.value = cash ?? CASH_IN_CAD;
   }
 
   private saveGuest() {
@@ -351,9 +405,9 @@ class StockStore {
       this.showToast("Your portfolio couldn’t be loaded. Refresh to try again.");
     }
     this.isSample.value = false;
-    this.startingCash.value = STARTING_CASH_CAD;
+    this.startedWith.value = CASH_IN_CAD;
     this.rawTrades.value = (transactions.data ?? []).map((row) => ({ ...row, quantity: Number(row.quantity), price: Number(row.price) }) as Trade);
-    this.accountCash.value = Number(profile.data?.cash_balance ?? STARTING_CASH_CAD);
+    this.accountCash.value = Number(profile.data?.cash_balance ?? STARTING_CASH);
   }
 
   private async loadAccountWatchlist() {
@@ -375,18 +429,19 @@ class StockStore {
     void this.syncNew(this.stocks.value);
   }
 
-  /** A stock's price per share in CAD, rounded the way the account stores it, or null before there is one. */
-  priceInCad(stock: Stock): number | null {
-    if (stock.synced === false) return null;
-    if (getStockExpectedCurrency(stock.symbol, stock.sector, stock.currency) === "CAD") return roundCents(stock.price);
-    return this.usdToCad.value === null ? null : roundCents(stock.price * this.usdToCad.value);
+  /** A share's price now in both currencies, the CAD one rounded the way the account stores it, or null before there is one. */
+  priceNow(stock: Stock): { price: number; usd: number } | null {
+    const rate = this.usdToCad.value;
+    if (stock.synced === false || rate === null) return null;
+    const isCad = getStockExpectedCurrency(stock.symbol, stock.sector, stock.currency) === "CAD";
+    return isCad ? { price: roundCents(stock.price), usd: stock.price / rate } : { price: roundCents(stock.price * rate), usd: stock.price };
   }
 
   /** Buys or sells now, or on a past day at the price given. Returns what went wrong, or null. */
-  async placeTrade(stock: Stock, trade_type: Trade["trade_type"], quantity: number, past?: { date: string; price: number; splits: StockSplit[] }): Promise<string | null> {
-    const price = past?.price ?? this.priceInCad(stock);
-    if (price === null) return "There’s no price for this stock yet.";
-    const order = { symbol: stock.symbol, trade_type, quantity, price };
+  async placeTrade(stock: Stock, trade_type: Trade["trade_type"], quantity: number, past?: PastPrice & { splits: StockSplit[] }): Promise<string | null> {
+    const paid = past ?? this.priceNow(stock);
+    if (paid === null) return "There’s no price for this stock yet.";
+    const order = { symbol: stock.symbol, trade_type, quantity, price: paid.price };
 
     if (this.user.value) {
       // A database trigger settles the order, and refuses one the account can't cover
@@ -394,8 +449,8 @@ class StockStore {
       if (error) return error.message;
       await this.loadAccountTrades();
     } else {
-      const trade = { id: crypto.randomUUID(), created_at: past ? `${past.date}T20:00:00.000Z` : new Date().toISOString(), ...order };
-      const [adjusted] = adjustForSplits([trade], { [stock.symbol]: past?.splits ?? [] });
+      const trade = { id: crypto.randomUUID(), created_at: past ? `${past.date}T20:00:00.000Z` : new Date().toISOString(), ...order, usd: paid.usd };
+      const [adjusted] = tradesIn(this.currency.value, adjustForSplits([trade], { [stock.symbol]: past?.splits ?? [] }), this.rates.value);
       const problem = tradeProblem(this.trades.value, adjusted, this.startingCash.value);
       if (problem) return problem;
       if (past) this.splits.value = { ...this.splits.value, [stock.symbol]: past.splits };

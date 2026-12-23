@@ -59,7 +59,6 @@ function PortfolioRow() {
   const moves = portfolioMoves.value;
   const value = accountValue();
   const values = moves && moves !== "failed" ? moves.values : [];
-  const inUsd = store.displayCurrency.value === "USD" && store.usdToCad.value !== null;
   return (
     <button
       type="button"
@@ -69,7 +68,7 @@ function PortfolioRow() {
     >
       <span class="flex w-full items-baseline justify-between gap-3">
         <span class="text-sm font-semibold text-ink">Portfolio</span>
-        <span class="text-sm font-medium tabular-nums text-ink">{value === null ? "—" : formatPrice(inUsd ? value / store.usdToCad.value! : value)}</span>
+        <span class="text-sm font-medium tabular-nums text-ink">{value === null ? "—" : formatPrice(value)}</span>
       </span>
       <span class="flex w-full items-baseline justify-between gap-3 text-xs">
         <span class="text-ink-muted">{store.isSample.value ? "Sample" : "Yours"}</span>

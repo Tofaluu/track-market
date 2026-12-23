@@ -1,11 +1,11 @@
 // The account's value over time against the same money in one fund.
 import { useEffect, useRef, useState } from "preact/hooks";
-import { YARDSTICK } from "../portfolio";
 
 type PortfolioChartProps = {
   dates: string[];
   values: number[];
   yardstick: number[];
+  yardstickName: string;
   money: (amount: number) => string;
 };
 
@@ -16,7 +16,7 @@ const PADDING = { top: 12, right: 64, bottom: 24, left: 2 };
 export const dayLabel = (date: string, withYear = date.slice(0, 4) !== String(new Date().getFullYear())) =>
   new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: withYear ? "numeric" : undefined, timeZone: "UTC" });
 
-export function PortfolioChart({ dates, values, yardstick, money }: PortfolioChartProps) {
+export function PortfolioChart({ dates, values, yardstick, yardstickName, money }: PortfolioChartProps) {
   const boxRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(640);
   const [hovered, setHovered] = useState<number | null>(null);
@@ -58,7 +58,7 @@ export function PortfolioChart({ dates, values, yardstick, money }: PortfolioCha
         {yardstick.length > 0 && (
           <span class="flex items-center gap-2">
             <svg class="h-2 w-4" aria-hidden="true"><line x1="0" y1="4" x2="16" y2="4" class="stroke-ink-muted" stroke-width="1.5" stroke-dasharray="3 3" /></svg>
-            Same money in {YARDSTICK} <strong class="font-medium tabular-nums text-ink">{money(yardstick[shown])}</strong>
+            Same money in {yardstickName} <strong class="font-medium tabular-nums text-ink">{money(yardstick[shown])}</strong>
           </span>
         )}
       </figcaption>

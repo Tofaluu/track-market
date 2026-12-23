@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { splitDays, type DailyClose } from "./attribution";
-import { adjustForSplits, settle, STARTING_CASH_CAD, tradeProblem, type Trade } from "./ledger";
+import { adjustForSplits, settle, STARTING_CASH, tradeProblem, type Trade } from "./ledger";
 import { addParts, chanceOf, holdingHistory, NO_PARTS, sameMoneyIn, totalOf } from "./portfolioMove";
 
 function wander(seed: number, start: number, size: number, days = 300): DailyClose[] {
@@ -34,9 +34,8 @@ const historyOf = (symbol: "NVDA" | "RY") =>
       trades: trades.filter((t) => t.symbol === symbol),
       closes: closes[symbol],
       days: splitDays(closes[symbol], market, symbol === "NVDA" ? chips : undefined),
-      isUsd: symbol === "NVDA",
+      rates: symbol === "NVDA" ? fx : null,
     },
-    fx,
   );
 
 describe("holdingHistory", () => {
@@ -45,7 +44,7 @@ describe("holdingHistory", () => {
     expect(positions).toHaveLength(1);
     const account = cash + positions[0].quantity * last(closes.NVDA) * last(fx);
     const parts = addParts([...historyOf("NVDA"), ...historyOf("RY")]);
-    expect(totalOf(parts)).toBeCloseTo(account - STARTING_CASH_CAD, 2);
+    expect(totalOf(parts)).toBeCloseTo(account - STARTING_CASH, 2);
   });
 
   it("puts nothing in currency for a Canadian stock", () => {
@@ -55,7 +54,7 @@ describe("holdingHistory", () => {
 
   it("counts a trade made after the latest price, at the price it was made at", () => {
     const late = [trade("2027-01-15", "RY", "BUY", 10, last(closes.RY))];
-    const history = holdingHistory({ trades: late, closes: closes.RY, days: [], isUsd: false }, fx);
+    const history = holdingHistory({ trades: late, closes: closes.RY, days: [], rates: null });
     expect(history[history.length - 1].worth).toBeCloseTo(10 * last(closes.RY), 6);
     expect(totalOf(addParts(history))).toBeCloseTo(0, 6);
   });
@@ -110,16 +109,22 @@ describe("ledger", () => {
 });
 
 describe("chanceOf", () => {
-  const day = (own: number, swing: number) => ({ ...NO_PARTS, own, swing, date: "", worth: 0, strays: 0 });
+  const day = (own: number, i: number, isSplit = true) => ({ ...NO_PARTS, own, isSplit, date: String(i), worth: 0, strays: 0 });
+  const month = (moves: number[]) => Array.from({ length: 20 }, (_, i) => day(moves[i % moves.length], i));
 
   it("matches the normal curve", () => {
-    expect(chanceOf([day(1.96, 1)])).toBeCloseTo(0.05, 3);
-    expect(chanceOf([day(0, 1)])).toBeCloseTo(1, 6);
-    // Four days of the same size add up to twice the spread, not four times
-    expect(chanceOf([day(1, 1), day(1, 1), day(1, 1), day(0.92, 1)])).toBeCloseTo(0.05, 3);
+    // Twelve up days against eight down is 4 / √20 = 0.89 spreads, which chance beats 37% of the time
+    expect(chanceOf(month([1, 1, 1, -1, -1]))).toBeCloseTo(0.371, 2);
+    expect(chanceOf(month([1, -1]))).toBeCloseTo(1, 6);
   });
 
-  it("doesn't judge what it has no usual size for", () => {
-    expect(chanceOf([day(50, 0)])).toBeNull();
+  it("counts companies that move together as one bet", () => {
+    const one = month([1, 1, 1, -1, -1]);
+    expect(chanceOf([...one, ...one, ...one])).toBeCloseTo(chanceOf(one)!, 10);
+  });
+
+  it("doesn't judge a few days, or days that can't be split", () => {
+    expect(chanceOf(month([1]).slice(0, 10))).toBeNull();
+    expect(chanceOf(Array.from({ length: 30 }, (_, i) => day(50, i, false)))).toBeNull();
   });
 });

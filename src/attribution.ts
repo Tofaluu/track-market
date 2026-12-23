@@ -7,6 +7,8 @@ export type DailyClose = { date: string; close: number };
 export type Split = { total: number; market: number; sector: number; own: number };
 
 export type DaySplit = Split & {
+  /** How far the stock usually moves for each 1% the market does */
+  follows: number;
   /** What the market fund and the sector fund themselves did, before how strongly the stock follows them */
   marketMove: number;
   sectorMove: number;
@@ -75,6 +77,7 @@ export function splitDays(stock: DailyClose[], market: DailyClose[], sector?: Da
       market: marketPart,
       sector: sectorPart,
       own: stockMoves[i] - marketPart - sectorPart,
+      follows: marketBeta,
       marketMove: marketMoves[i],
       sectorMove: sectorMoves?.[i] ?? 0,
       usual: Math.sqrt(mean(left.map((move) => (move - centre) ** 2))),
@@ -87,7 +90,7 @@ export type Stretch = Omit<DaySplit, "date" | "from">;
 
 /** Adds days up into one move. Each day counts by what the stock was worth going into it, so the parts still sum. */
 export function addUp(days: DaySplit[]): Stretch {
-  const sum = { total: 0, market: 0, sector: 0, own: 0, usual: 0, marketMove: 0, sectorMove: 0 };
+  const sum = { total: 0, market: 0, sector: 0, own: 0, usual: 0, follows: 0, marketMove: 0, sectorMove: 0 };
   let worth = 1;
   let spread = 0;
   for (const day of days) {
@@ -96,6 +99,7 @@ export function addUp(days: DaySplit[]): Stretch {
     sum.own += worth * day.own;
     spread += (worth * day.usual) ** 2;
     worth *= 1 + day.total;
+    sum.follows += day.follows / days.length;
     sum.marketMove = (1 + sum.marketMove) * (1 + day.marketMove) - 1;
     sum.sectorMove = (1 + sum.sectorMove) * (1 + day.sectorMove) - 1;
   }

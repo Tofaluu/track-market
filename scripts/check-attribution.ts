@@ -70,19 +70,28 @@ const withPeers = results.flatMap((result) => {
   return { symbol: result.symbol, fund: result.withSector, peers: 1 - square(days.map((day) => day.own)) / square(days.map((day) => day.total)) };
 });
 
-// If the "luck" figure is right, plain companies should look luckier than 5% of the time about 5% of the time
-function luckCheck(length: number) {
-  const chances = results.flatMap(({ days }) => {
-    const found: number[] = [];
-    for (let end = days.length; end - length >= 0; end -= length) {
-      const stretch = days.slice(end - length, end);
-      const chance = chanceOf(stretch.map((day) => ({ ...NO_PARTS, own: day.own, swing: day.usual, date: day.date, worth: 0, strays: 0 })));
-      if (chance !== null) found.push(chance);
-    }
-    return found;
-  });
-  const below = (limit: number) => percent(chances.filter((chance) => chance < limit).length / chances.length);
-  return `${length} days (${chances.length} stretches): under 5% came up ${below(0.05)}, under 20% ${below(0.2)}, under 50% ${below(0.5)}`;
+// If the "luck" figure is right, portfolios picked blindly should look luckier than 5% of the time about 5% of the time.
+// The random picks are repeatable, so two runs on the same prices agree.
+let state = 12345;
+const random = () => (state = (state * 16807) % 2147483647) / 2147483647;
+const shuffled = <T>(list: T[]) => list.map((item) => ({ item, at: random() })).sort((a, b) => a.at - b.at).map(({ item }) => item);
+const sameSector = [...new Set(results.map((r) => r.fund))].map((fund) => results.filter((r) => r.fund === fund)).filter((group) => group.length >= 6);
+const PICKS: [string, () => Checked[]][] = [
+  ["1 company", () => shuffled(results).slice(0, 1)],
+  ["6 companies", () => shuffled(results).slice(0, 6)],
+  ["6 in one sector", () => shuffled(shuffled(sameSector)[0]).slice(0, 6)],
+];
+function luckCheck(name: string, pick: () => Checked[], length: number) {
+  const chances: number[] = [];
+  for (let i = 0; i < 2000; i++) {
+    const picked = pick();
+    const end = Math.min(...picked.map((r) => r.days.length)) - Math.floor(random() * 200);
+    if (end < length) continue;
+    const days = picked.flatMap((r) => r.days.slice(r.days.length - end, r.days.length - end + length).map((day) => ({ ...NO_PARTS, own: day.own, isSplit: true, date: day.date, worth: 0, strays: 0 })));
+    chances.push(chanceOf(days)!);
+  }
+  const below = [0.05, 0.2, 0.5].map((limit) => percent(chances.filter((chance) => chance < limit).length / chances.length)).join(" / ");
+  return `luck, ${name}, ${length} days: under 5% / 20% / 50% came up ${below}`;
 }
 
 console.log(`${results.length} companies, ${strays.length} days, each judged only by the year before it`);
@@ -95,5 +104,5 @@ for (const symbol of ["XOM", "RY", "NVDA", "TSLA"]) {
   const r = withPeers.find((item) => item.symbol === symbol);
   if (r) console.log(`  ${symbol}: fund ${percent(r.fund)}, peers ${percent(r.peers)}`);
 }
-console.log(`luck: ${[21, 63, 126].map(luckCheck).join("\n      ")}`);
+for (const [name, pick] of PICKS) for (const length of [21, 63, 126, 250]) console.log(luckCheck(name, pick, length));
 for (const r of results.sort((a, b) => b.withSector - a.withSector)) console.log(`${r.symbol.padEnd(8)} ${percent(r.marketOnly).padStart(7)} ${percent(r.withSector).padStart(7)}`);

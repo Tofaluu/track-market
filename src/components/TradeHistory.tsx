@@ -1,0 +1,80 @@
+// Every trade, and what the stock has done since.
+import { useState } from "preact/hooks";
+import { addUp } from "../attribution";
+import { formatPart } from "../explainMove";
+import { companyName, formatPrice } from "../format";
+import { dayOfTrade, inOrder, type Trade } from "../ledger";
+import type { HoldingMoves, PortfolioMoves } from "../portfolio";
+import { lookup } from "../portfolioMove";
+import { store } from "../state";
+import { dayLabel } from "./PortfolioChart";
+import { btn, size } from "./ui";
+
+const FIRST_SHOWN = 6;
+/** Over longer stretches the parts outgrow the move they explain, so the chart stops at a year too */
+const SPLIT_DAYS = 252;
+export const shareCount = (shares: number) => shares.toLocaleString("en-US", { maximumFractionDigits: 4 });
+
+/** How the stock moved after the day of a trade, and how much of that was the company itself. */
+function since(trade: Trade, holding: HoldingMoves): { total: number; own: number | null } | null {
+  const { closes, days, isBroadFund } = holding;
+  const day = dayOfTrade(trade);
+  if (closes[closes.length - 1].date <= day) return null;
+  const total = closes[closes.length - 1].close / lookup(closes)(day) - 1;
+  const after = days.filter((move) => move.date > day);
+  const isCovered = !isBroadFund && after.length > 0 && after.length <= SPLIT_DAYS && after[0].from <= day && Number.isFinite(after[0].usual);
+  return { total, own: isCovered ? addUp(after).own : null };
+}
+
+export function TradeHistory({ holdings }: { holdings: PortfolioMoves["holdings"] }) {
+  const [showsAll, setShowsAll] = useState(false);
+  const trades = inOrder(store.trades.value).reverse();
+  const bySymbol = new Map(holdings.map((holding) => [holding.stock.symbol, holding]));
+  const tint = (part: number) => (part >= 0 ? "text-up" : "text-down");
+  return (
+    <section aria-labelledby="trades-heading" class="mt-8 text-sm">
+      <h3 id="trades-heading" class="font-semibold text-ink">
+        Trades, and what happened next
+      </h3>
+      <ul class="mt-2 divide-y divide-line border-y border-line">
+        {trades.slice(0, showsAll ? undefined : FIRST_SHOWN).map((trade) => {
+          const holding = bySymbol.get(trade.symbol);
+          const next = holding && since(trade, holding);
+          const name = holding ? companyName(holding.stock.name) : trade.symbol;
+          return (
+            <li key={trade.id} class="group flex items-center gap-3 py-2.5">
+              <div class="min-w-0 flex-1">
+                <p class="truncate text-ink-soft">
+                  {trade.trade_type === "BUY" ? "Bought" : "Sold"} {shareCount(trade.quantity)} {name} at {formatPrice(trade.price)}
+                </p>
+                <p class="text-xs text-ink-subtle">
+                  <time dateTime={trade.created_at}>{dayLabel(dayOfTrade(trade), true)}</time>
+                </p>
+              </div>
+              {next && (
+                <p class="shrink-0 text-right text-xs tabular-nums text-ink-subtle">
+                  <span class="block">
+                    <span class={`text-sm font-medium ${tint(next.total)}`}>{formatPart(next.total)}</span> since
+                  </span>
+                  {next.own !== null && <span class="block">{formatPart(next.own)} on its own</span>}
+                </p>
+              )}
+              {!store.user.value && (
+                <button type="button" onClick={() => store.removeTrade(trade.id)} aria-label={`Remove this ${trade.symbol} trade`} title="Remove" class={`${btn.ghost} h-7 w-7 shrink-0`}>
+                  <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                    <path d="M18 6 6 18M6 6l12 12" />
+                  </svg>
+                </button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {trades.length > FIRST_SHOWN && !showsAll && (
+        <button type="button" onClick={() => setShowsAll(true)} class={`${btn.ghost} ${size.sm} mt-2`}>
+          Show all {trades.length}
+        </button>
+      )}
+    </section>
+  );
+}

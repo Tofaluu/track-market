@@ -15,6 +15,9 @@ colors:
   ink-faint: "#5c626c"
   up: "#38c785"
   down: "#f2606f"
+  market: "#6b9cf0"
+  sector: "#d8a545"
+  company: "#eef0f3"
 typography:
   display:
     fontFamily: "IBM Plex Sans, ui-sans-serif, system-ui, sans-serif"
@@ -114,14 +117,17 @@ The look is dark by design, from the use scene: watching a screen for hours, oft
 
 ## Colors
 
-A cool, near-black neutral ramp carries the whole interface. Two semantic hues mark direction.
+A cool, near-black neutral ramp carries the whole interface. Two hues mark direction, and three mark causes.
 
 ### Primary
 - **Desk White** (#eef0f3): primary text, and the fill of the single primary action on a screen (Sign in, Trade, Save). On dark, a light button is the most decisive call to action without adding a brand hue.
 
 ### Secondary
-- **Advance Green** (#38c785): a price, change or return that is up; the open-market dot; Buy in the trade history.
+- **Advance Green** (#38c785): a price, change or return that is up; the open-market dot.
 - **Decline Red** (#f2606f): a price, change or return that is down; destructive actions; errors.
+
+### Causes
+- **Market Blue** (#6b9cf0), **Sector Amber** (#d8a545), **Company White** (#eef0f3): the three things a move is split into. Bars, chart lines and chart fills only, and the same cause has the same colour on every screen.
 
 ### Neutral
 - **Canvas** (#0b0d10): the app background and input fields.
@@ -140,15 +146,15 @@ A cool, near-black neutral ramp carries the whole interface. Two semantic hues m
 
 **Display Font:** IBM Plex Sans (with system-ui fallback)
 **Body Font:** IBM Plex Sans
-**Label/Mono Font:** IBM Plex Sans for labels; the platform monospace only inside AI-report code blocks.
+**Label/Mono Font:** IBM Plex Sans for labels; the platform monospace only inside AI-answer code blocks.
 
 **Character:** Plex has a quietly technical, engineered feel that suits a terminal without resorting to monospace, and its tabular figures keep prices aligned.
 
 ### Hierarchy
 - **Display** (600, 1.875rem, tracking -0.02em, tabular): the live price in the stock header.
 - **Headline** (600, 1.25rem, tracking -0.01em): the company name and empty-state headings.
-- **Title** (600, 0.875rem): symbols in rows, section headings, report titles.
-- **Body** (400, 0.875rem, line-height 1.5): descriptions and help text; AI reports at 0.875rem/1.65 with a 72ch measure.
+- **Title** (600, 0.875rem): symbols in rows, section headings.
+- **Body** (400, 0.875rem, line-height 1.5): descriptions and help text; AI answers at 0.875rem/1.65 with a 72ch measure.
 - **Label** (500, 0.6875rem, tracking 0.06em, uppercase): stat names and section labels. 11px is the floor; nothing renders smaller.
 
 ### Named Rules
@@ -185,7 +191,7 @@ Gently rounded and consistent: 4px for small marks (keys, skeleton bars), 6px fo
 - **Focus:** a 2px Desk White outline, offset 2px, for keyboard focus only.
 
 ### Segmented controls
-- **Style:** a Canvas track with a Line border holding 28px segments; the active segment takes Raised Hover with Ink text. Used for Watchlist/Portfolio, Chart/Research, timeframes, Buy/Sell and CAD/USD.
+- **Style:** a Canvas track with a Line border holding 28px segments; the active segment takes Raised Hover with Ink text. Used for periods, timeframes, Buy/Sell and CAD/USD.
 
 ### Inputs / Fields
 - **Style:** Canvas fill, Line Strong border, 6px radius, 36px tall, with persistent labels (visually hidden only for single search fields).
@@ -199,16 +205,17 @@ Gently rounded and consistent: 4px for small marks (keys, skeleton bars), 6px fo
 - **Style:** Surface panel, Line Strong border, 12px radius and the Dialog shadow over a 70% black scrim. Every dialog traps focus, closes on Escape and returns focus to where it was opened.
 
 ### Breakdown (signature)
-- **Style:** one bar per part, drawn end to end so the last one ends on the total, with a hairline at zero. The company's own part is at full strength and the rest at 45%, because it's the one a reader can act on. A sentence above always says the same thing in words.
+- **Style:** one bar per part, drawn end to end so the last one ends on the total, with a hairline at zero. Each bar has its cause's colour; exchange rates and timing are Ink Faint. Direction shows in the bar's side and the amount's sign, and only the amount is green or red. A sentence above always says the same thing in words.
 
 ### Price chart
-- **Style:** a hand-built SVG in an 8px Line frame. The line is 1.75px in Advance Green or Decline Red, over a 16%-to-transparent fill of the same hue. Gridlines are Line hairlines, and the previous close is a dashed Ink Faint line. The hover marker is a Canvas dot ringed in the direction colour, and the pinned point is a solid Desk White dot. Arrow keys scrub and Enter pins.
+- **Style:** a hand-built SVG in an 8px Line frame. The line is 1.75px in Advance Green or Decline Red, over a 16%-to-transparent fill of the same hue. Where the move is split, a dashed Market Blue line shows the market and sector alone, and the gap up to the price is filled with 12% Company White: that gap is the company's own doing. Gridlines are Line hairlines, and the previous close is a dashed Ink Faint line. The hover marker is a Canvas dot ringed in the direction colour, and the pinned point is a solid Desk White dot. Arrow keys scrub and Enter pins.
 
 ## Do's and Don'ts
 
 ### Do:
 - **Do** keep green and red for direction and destructive actions, and pair them with ↑/↓ or a sign.
 - **Do** use the shared classes in `src/components/ui.ts` for buttons, inputs and segmented controls.
+- **Do** keep a cause's colour to that cause, and name it in words beside every use.
 - **Do** set every changing number with `tabular-nums`.
 - **Do** show a skeleton, not a placeholder price, until a real quote arrives.
 

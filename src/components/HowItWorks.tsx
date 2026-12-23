@@ -16,8 +16,8 @@ export function HowItWorks({ showsLuck = false }: { showsLuck?: boolean }) {
         </p>
         {showsLuck && (
           <p>
-            <strong class="font-medium text-ink-soft">Chance</strong> compares what your companies added with how much they usually swing on their own. It
-            treats every day as a fresh coin flip, which is roughly but not exactly true.
+            <strong class="font-medium text-ink-soft">Chance</strong> compares what your companies added on their own with how much that part swings from
+            day to day. It says how often random days would add up to this much, not how likely you are to be skilled.
           </p>
         )}
       </div>

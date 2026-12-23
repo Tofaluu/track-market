@@ -1,8 +1,12 @@
 // Brings in the trades someone really made, from the file their broker exports.
 import { useState } from "preact/hooks";
 import { buildTrades, readTrades, type Imported } from "../importTrades";
+import { formatPrice } from "../format";
+import { dayOfTrade } from "../ledger";
 import { store } from "../state";
+import { getStockExpectedCurrency } from "../stocks";
 import { Dialog, DialogHeader } from "./Dialog";
+import { shareCount } from "./TradeHistory";
 import { btn, input, size } from "./ui";
 
 const EXAMPLE = `Date,Symbol,Action,Quantity,Price,Currency
@@ -13,7 +17,7 @@ export function ImportDialog() {
   const [text, setText] = useState("");
   const [isReading, setIsReading] = useState(false);
   const [problem, setProblem] = useState("");
-  const [found, setFound] = useState<Imported | null>(null);
+  const [found, setFound] = useState<(Imported & { ignored: number }) | null>(null);
   const close = () => (store.isImportOpen.value = false);
   if (!store.isImportOpen.value) return null;
 
@@ -21,7 +25,8 @@ export function ImportDialog() {
     setIsReading(true);
     setProblem("");
     try {
-      setFound(await buildTrades(readTrades(contents).rows));
+      const { rows, ignored } = readTrades(contents);
+      setFound({ ...(await buildTrades(rows)), ignored });
     } catch (error) {
       setProblem(error instanceof Error ? error.message : "That file couldn’t be read.");
     }
@@ -33,6 +38,8 @@ export function ImportDialog() {
     setText("");
     close();
   };
+
+  const flagged = found?.trades.filter((trade) => trade.warning) ?? [];
 
   return (
     <Dialog
@@ -48,20 +55,51 @@ export function ImportDialog() {
         <div class="space-y-4 px-5 py-5 text-sm text-ink-muted">
           <p>
             <strong class="font-semibold text-ink">
-              Found {found.trades.length} {found.trades.length === 1 ? "trade" : "trades"} in {new Set(found.trades.map((trade) => trade.symbol)).size} stocks.
+              {found.trades.length} {found.trades.length === 1 ? "trade" : "trades"} in {new Set(found.trades.map((trade) => trade.symbol)).size}{" "}
+              {new Set(found.trades.map((trade) => trade.symbol)).size === 1 ? "stock" : "stocks"}.
             </strong>{" "}
-            They replace the portfolio you have here now.
+            {flagged.length > 0 ? `Check the ${flagged.length === 1 ? "one" : flagged.length} marked below first.` : "Every price is close to what the stock traded at that day."}
           </p>
-          {found.skipped.length > 0 && (
-            <div>
-              <p>Left out:</p>
-              <ul class="mt-1 max-h-32 list-disc space-y-0.5 overflow-y-auto pl-5">
+          <div class="max-h-60 overflow-y-auto rounded-lg border border-line">
+            <table class="w-full text-xs">
+              <thead class="sr-only">
+                <tr>
+                  <th>Date</th>
+                  <th>Trade</th>
+                  <th>Price</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-line">
+                {[...flagged, ...found.trades.filter((trade) => !trade.warning)].map((trade) => (
+                  <tr key={trade.id}>
+                    <td class="px-3 py-2 align-top whitespace-nowrap tabular-nums">{dayOfTrade(trade)}</td>
+                    <td class="py-2 align-top text-ink-soft">
+                      {trade.trade_type === "BUY" ? "Buy" : "Sell"} {shareCount(trade.quantity)} <span class="font-medium text-ink">{trade.symbol}</span>
+                      <span class="text-ink-subtle"> {getStockExpectedCurrency(trade.symbol) === "CAD" ? "Canada" : "US"}</span>
+                      {trade.warning && <span class="block text-down">{trade.warning}</span>}
+                    </td>
+                    <td class="px-3 py-2 text-right align-top whitespace-nowrap tabular-nums">
+                      {formatPrice(trade.paid)} {trade.currency}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {(found.skipped.length > 0 || found.ignored > 0) && (
+            <details>
+              <summary class="w-fit">
+                Left out {found.skipped.length + found.ignored} {found.skipped.length + found.ignored === 1 ? "line" : "lines"}
+              </summary>
+              <ul class="mt-1 max-h-24 list-disc space-y-0.5 overflow-y-auto pl-5 text-xs">
                 {found.skipped.map((reason) => (
                   <li key={reason}>{reason}</li>
                 ))}
+                {found.ignored > 0 && <li>{found.ignored} that weren’t completed buys or sells of a stock</li>}
               </ul>
-            </div>
+            </details>
           )}
+          <p>This replaces the portfolio you have here now.</p>
           <div class="flex justify-end gap-2 border-t border-line pt-5">
             <button type="button" onClick={() => setFound(null)} class={`${btn.ghost} ${size.md}`}>
               Back
@@ -79,7 +117,7 @@ export function ImportDialog() {
           }}
           class="space-y-4 px-5 py-5"
         >
-          <p class="text-sm text-ink-muted">Choose the CSV of your trade history from your broker, or paste it. It stays in this browser.</p>
+          <p class="text-sm text-ink-muted">Export your trade history from your broker as a CSV, then choose or paste it. The file stays in this browser.</p>
           <input
             type="file"
             aria-label="CSV file"

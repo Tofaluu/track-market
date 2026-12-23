@@ -165,11 +165,14 @@ export function ChartView({ stock }: ChartViewProps) {
   const expected = useMemo(() => {
     if (!canExplain || shownDays.length === 0) return [];
     let price = baselinePrice;
+    let actual = baselinePrice;
     let next = 0;
     return points.map((_, i) => {
       const end = points[i + 1] && dayOf(points[i + 1]);
       for (; next < shownDays.length && (!end || shownDays[next].date < end); next++) {
-        price *= 1 + shownDays[next].market + shownDays[next].sector;
+        // Each day counts by the real price going into it, as in addUp, so the line ends where the bars say
+        price += actual * (shownDays[next].market + shownDays[next].sector);
+        actual *= 1 + shownDays[next].total;
       }
       return price;
     });
@@ -558,18 +561,25 @@ export function ChartView({ stock }: ChartViewProps) {
               />
             )}
 
+            {/* The gap between the price and what the market and sector explain is what the company did itself */}
+            {expected.length > 1 && (
+              <path
+                d={`${pathD} ${expected.map((price, i) => `L${scaleX(i).toFixed(1)},${scaleY(price).toFixed(1)}`).reverse().join(" ")} Z`}
+                class="enter-fade fill-company/12"
+              />
+            )}
             {expected.length > 1 && (
               <path
                 d={expected.map((price, i) => `${i === 0 ? "M" : "L"}${scaleX(i).toFixed(1)},${scaleY(price).toFixed(1)}`).join(" ")}
                 fill="none"
-                class="enter-fade stroke-ink-muted"
-                stroke-width="1.25"
+                class="enter-fade stroke-market"
+                stroke-width="1.5"
                 stroke-dasharray="3 4"
               />
             )}
 
             {/* The line draws in once per load; live quotes then move its end without redrawing it */}
-            <path d={areaD} fill={`url(#${gradientId})`} class="chart-area" />
+            {expected.length <= 1 && <path d={areaD} fill={`url(#${gradientId})`} class="chart-area" />}
             <path
               d={pathD}
               pathLength={1}
@@ -646,13 +656,17 @@ export function ChartView({ stock }: ChartViewProps) {
       {expected.length > 1 && (
         <p class="mt-2.5 flex shrink-0 flex-wrap gap-x-5 gap-y-1 text-xs text-ink-subtle">
           <span class="flex items-center gap-2">
-            <svg class="h-2 w-5" aria-hidden="true"><line x1="0" y1="4" x2="20" y2="4" class="stroke-ink-muted" stroke-width="1.25" stroke-dasharray="3 4" /></svg>
-            If only the market{split.status === "ready" && split.benchmarks.sector ? " and its sector" : ""} had moved it
+            <svg class="h-2 w-5" aria-hidden="true"><line x1="0" y1="4" x2="20" y2="4" class="stroke-market" stroke-width="1.5" stroke-dasharray="3 4" /></svg>
+            The market{split.status === "ready" && split.benchmarks.sector ? " and sector" : ""}
+          </span>
+          <span class="flex items-center gap-2">
+            <span class="h-2.5 w-5 rounded-[2px] bg-company/20" aria-hidden="true" />
+            {companyName(stock.name)} itself
           </span>
           {standouts.length > 0 && (
             <span class="flex items-center gap-2">
               <svg class="h-2.5 w-2.5" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="4" class="fill-canvas stroke-ink" stroke-width="1.5" /></svg>
-              Unusual days for {companyName(stock.name)} itself
+              Its unusual days
             </span>
           )}
         </p>
