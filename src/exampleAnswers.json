@@ -200,7 +200,7 @@
   "savedOn": "Dec 23, 2026"
  },
  "sample-CAD/ahead": {
-  "text": "Over the next two months, the main published events affecting your portfolio are central bank interest rate decisions and a declared bank dividend[1][2][3]. Upcoming quarterly earnings release dates for your individual stocks have not yet been officially confirmed[4][5][6].\n\n* **Jan 26:** **Royal Bank of Canada dividend record date.** A dividend is cash paid out to shareholders[7]; this record date is the cutoff to own shares to receive the declared $2 per share payment[3].\n* **Jan 27:** **Bank of Canada rate decision.** The central bank sets benchmark borrowing costs, which strongly steer Canadian stocks and the value of your Canadian dollars[1][2]. \n* **Jan 27:** **U.S. Federal Reserve rate decision.** The American central bank's interest rate choices guide global lending costs and heavily influence the broader stock market and the U.S. dollar[1].",
+  "text": "Over the next two months, the main published events affecting your portfolio are central bank interest rate decisions and a declared bank dividend[1][2][3]. Upcoming quarterly earnings release dates for your individual stocks have not yet been officially confirmed[4][5][6].\n\n* **Jan 26:** **Royal Bank of Canada dividend record date.** A dividend is cash paid out to shareholders[7]; this record date is the cutoff to own shares to receive the declared $1.89 per share payment[3].\n* **Jan 27:** **Bank of Canada rate decision.** The central bank sets benchmark borrowing costs, which strongly steer Canadian stocks and the value of your Canadian dollars[1][2]. \n* **Jan 27:** **U.S. Federal Reserve rate decision.** The American central bank's interest rate choices guide global lending costs and heavily influence the broader stock market and the U.S. dollar[1].",
   "sources": [
    {
     "title": "titanfx.com",
@@ -231,7 +231,8 @@
     "url": "https://www.newsbreak.com/the-financial-wire-382710013/5069070745069-royal-bank-of-canada-raised-its-quarterly-common-dividend-13-cents-to-c-1-89-a-share-payable-on-or-after-feb-24-2027-to-holders-of-record-jan-26"
    }
   ],
-  "savedOn": "Dec 23, 2026"
+  "savedOn": "Dec 23, 2026",
+  "corrected": true
  },
  "sample-CAD/bets": {
   "text": "From Jun 24 to Dec 23, you are primarily betting on large North American technology companies, as Shopify, Apple, and NVIDIA make up 44% of your $101,537 account. Even with 27% in XEQT, your portfolio depends heavily on mega-cap stocks—companies with very large total market values[1][2].\n\n* **Common traits:** Outside of XEQT, your direct holdings are giant Canadian and American corporations driven by business and consumer spending.\n* **Shared risks:** A North American economic slowdown or elevated interest rates would hurt technology valuations and banking earnings across most holdings simultaneously. Future central bank interest rate decisions remain unsettled.\n* **What they don't cover:** You hold no bonds—investments that act as loans to governments or companies and pay regular interest—and have little exposure to defensive sectors like utilities or healthcare, as well as economies outside North America[1][2].",
@@ -248,7 +249,7 @@
   "savedOn": "Dec 23, 2026"
  },
  "sample-CAD/review": {
-  "text": "Your portfolio gained $1,537, beating the global benchmark by $1,620 because strong company results overcame broad industry sector declines. Shopify was your biggest winner, while Nvidia was your biggest loser.\n\n* **Shopify (Winner):** Gained $6,246, boosted by robust business growth. On Aug 5, Shopify reported that Q2 revenue jumped 34% to $4 billion[1]. On Nov 3, Q3 results showed revenue rose 32% to $4 billion with strong free cash flow—money left over after paying day-to-day business and operating expenses[2][3].\n* **NVIDIA (Loser):** Dropped $5,291 amid escalating regulatory troubles. On Dec 3, congressional testimony scrutinized how restricted chips were diverted to China[4][5]. On Dec 4, Nvidia warned that its auditor's prior assessment of its internal financial controls could no longer be relied upon[6], followed on Dec 23 by Congress passing stricter chip export rules[7]. Whether Nvidia faces formal government penalties remains unconfirmed[4].",
+  "text": "Your portfolio gained $1,537, beating the global benchmark by $1,620 because strong company results overcame broad industry sector declines. Shopify was your biggest winner, while Nvidia was your biggest loser.\n\n* **Shopify (Winner):** Gained $6,246, boosted by robust business growth. On Aug 5, Shopify reported that Q2 revenue jumped 34% to $4 billion[1]. On Nov 3, Q3 results showed revenue rose 32% to $4 billion with strong free cash flow—money left over after paying day-to-day business and operating expenses[2][3].\n* **NVIDIA (Loser):** Dropped $5,291 amid escalating regulatory troubles. On Dec 3, congressional testimony scrutinized how restricted chips were diverted to China[4][5]. On Dec 4, Nvidia warned that its auditor's prior assessment of its internal financial controls could no longer be relied upon[6], followed on Dec 21 by Congress passing stricter chip export rules[7]. Whether Nvidia faces formal government penalties remains unconfirmed[4].",
   "sources": [
    {
     "title": "earningswhispers.com",
@@ -279,7 +280,8 @@
     "url": "https://www.forbesafrica.com/current-affairs/2026/12/22/jensen-huangs-net-worth-down-another-5-billion-after-congress-passes-new-chip-sale-rules"
    }
   ],
-  "savedOn": "Dec 23, 2026"
+  "savedOn": "Dec 23, 2026",
+  "corrected": true
  },
  "sample-USD/ahead": {
   "text": "Over the next two months, three major events have confirmed, published dates that directly impact your holdings[1][2][3]. These include corporate earnings reports—scorecards detailing quarterly profit and revenue—and a central bank interest rate decision[1].\n\n* **Jan 14:** JPMorgan Chase reports its fourth-quarter 2026 earnings before the stock market opens[2].\n* **Jan 21:** Netflix releases its fourth-quarter 2026 financial results after market close[3].\n* **Jan 27:** The U.S. Federal Reserve announces its interest rate decision following its Jan 26–27 meeting, setting benchmark borrowing costs that affect the broader stock market[1][4].\n\nUpcoming quarterly earnings dates for Apple, NVIDIA, and ExxonMobil could not be confirmed because the companies have not yet officially published them[5][6][7].",
@@ -338,7 +340,7 @@
   "savedOn": "Dec 23, 2026"
  },
  "sample-USD/review": {
-  "text": "Overall, the broader stock market added $1,044, but weak sector performance (−$2,563) and individual company declines (−$5,270) pulled your portfolio down by $6,789, lagging VT (an exchange-traded fund holding the global stock market) by $4,043. \n\n* **Apple (biggest winner):** Outperformed VT by $2,552[1]. Around Jul 17, Apple became the world’s most valuable firm[2], supported by enterprise adoption and artificial intelligence software growth without heavy capital expenditures (cash spent on physical equipment)[3].\n* **Nvidia (biggest loser):** Trailed VT by $4,926. Following an Oct 6 decline that erased over $1,000 billion in company value[1], it suffered from cooling enthusiasm for artificial intelligence hardware and halted Chinese chip shipments on Dec 16[3]. Reported export violations could not be confirmed[4].",
+  "text": "Overall, the broader stock market added $1,044, but weak sector performance (−$2,563) and individual company declines (−$5,270) pulled your portfolio down by $6,789, lagging VT (an exchange-traded fund holding the global stock market) by $4,043. \n\n* **Apple (biggest winner):** Outperformed VT by $2,552[1]. Around Jul 17, Apple became the world’s most valuable firm[2], supported by enterprise adoption and artificial intelligence software growth without heavy capital expenditures (cash spent on physical equipment)[3].\n* **Nvidia (biggest loser):** Trailed VT by $4,926. After a slide that began on Oct 6 and erased $2.7 trillion in company value[1], it suffered from cooling enthusiasm for artificial intelligence hardware and halted Chinese chip shipments on Dec 15[3]. Reported export violations could not be confirmed[4].",
   "sources": [
    {
     "title": "coingeek.com",
@@ -357,7 +359,8 @@
     "url": "https://www.fool.com/investing/2026/12/16/prediction-company-surpass-apple-world-largest-2027-nvidia/"
    }
   ],
-  "savedOn": "Dec 23, 2026"
+  "savedOn": "Dec 23, 2026",
+  "corrected": true
  },
  "SHOP/overview": {
   "text": "Shopify sells software and tools that enable merchants to run online and physical storefronts[1][2]. Most of its money comes from transaction services, especially payment processing, rather than recurring software fees[3][4].\n\n* **What it sells:** Website templates, checkout systems, inventory management software, and physical point-of-sale card readers[2][3].\n* **Where money comes from:** For the quarter ended Sep 30, Shopify generated $4 billion in revenue (overall company sales)[1]. $3 billion came from Merchant Solutions—taking a percentage cut when buyers purchase goods through Shopify Payments—while monthly software subscription plans brought in $1 billion[1][3][4]. Full-year 2026 figures are not yet confirmed[2].\n* **Competitive defense:** High switching costs protect it; moving an entire store's products, customer records, and payment setups to a rival platform is costly and disruptive[5]. Its large app store and integrated checkout network also keep sellers locked in[2][4][6].",

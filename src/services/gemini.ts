@@ -97,7 +97,7 @@ export async function ask(prompt: string): Promise<Answer> {
 const today = () => `Today is ${new Date().toLocaleDateString("en-US", { dateStyle: "full", timeZone: "America/New_York" })}.`;
 
 const RULES = `Search the web first, and rely only on what you find for anything outside these figures. Prefer company filings and established news outlets over forums, videos and blogs. Use the latest figures published, and leave out anything about a person's private life.
-Write under 150 words in plain English, explaining any finance term you can't avoid. Start with the answer in one or two sentences. Then use short bullet points with a bold lead-in where they help. Give dates for events and periods for figures, written like Dec 23. Round money to the dollar, or to the billion for a company. If something important isn't settled or you couldn't confirm it, say so once.
+Write under 150 words in plain English, explaining any finance term you can't avoid. Start with the answer in one or two sentences. Then use short bullet points with a bold lead-in where they help. Give dates for events and periods for figures, written like Dec 23. Round the reader's money to the dollar and company totals to a tenth of a billion, but give amounts per share to the cent. Take each event's date from the source, not from when the article was published. If something important isn't settled or you couldn't confirm it, say so once.
 Do not recommend buying, selling or holding, and do not predict the price. No headings, introduction or closing summary.`;
 
 /** A stretch of days to explain, from the close on `from` to the close on `to`. */

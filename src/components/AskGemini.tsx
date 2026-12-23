@@ -32,8 +32,8 @@ export const answerHtml = (answer: Answer) =>
 
 /** `example` names the saved answer shown to someone without a key. */
 export type Suggestion = { label: string; prompt: string; example?: string };
-type Shown = { question: string; answer: Answer; savedOn?: string };
-type Example = Answer & { savedOn: string };
+type Shown = { question: string; answer: Answer; savedOn?: string; corrected?: boolean };
+type Example = Answer & { savedOn: string; corrected?: boolean };
 /** Loaded only for someone without a key */
 const examples = signal<Record<string, Example>>({});
 const exampleOf = (suggestion: Suggestion) => (suggestion.example ? examples.value[suggestion.example] : undefined);
@@ -78,7 +78,7 @@ export function AskGemini({ title, scope, suggestions, promptFor, placeholder, c
   };
   const run = async (label: string, prompt: string, example?: Example) => {
     setFailure(null);
-    if (!hasKey) return example ? show({ question: label, answer: example, savedOn: example.savedOn }) : setIsSettingsOpen(true);
+    if (!hasKey) return example ? show({ question: label, answer: example, savedOn: example.savedOn, corrected: example.corrected }) : setIsSettingsOpen(true);
     const request = ++latest.current;
     setAsking({ scope, question: label });
     try {
@@ -130,7 +130,7 @@ export function AskGemini({ title, scope, suggestions, promptFor, placeholder, c
               <div class="ai-markdown mt-1.5" dangerouslySetInnerHTML={{ __html: html }} />
               <p class="mt-3 text-xs text-ink-subtle">
                 {shown.savedOn
-                  ? `A real answer from Gemini, saved ${shown.savedOn}. Prices have moved since.`
+                  ? `A real answer from Gemini, saved ${shown.savedOn}${shown.corrected ? ", with mistakes corrected" : ""}. Prices have moved since.`
                   : shown.answer.sources.length > 0
                     ? "Written by Gemini from a web search. It can be wrong, so check the sources."
                     : "Written by Gemini, which gave no sources this time. Treat it as unchecked."}
