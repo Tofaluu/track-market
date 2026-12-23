@@ -8,6 +8,7 @@ import { fetchDailyHistory, formatYahooSymbol, tradingDay, type StockSplit } fro
 import { Dialog, DialogHeader } from "./Dialog";
 import { dayLabel } from "./PortfolioChart";
 import { TradeEffect } from "./TradeEffect";
+import { shareCount } from "./TradeHistory";
 import { btn, input, segment, segmented, size } from "./ui";
 
 type TradeModalProps = {
@@ -52,6 +53,7 @@ function TradeDialog({ stock, onClose }: { stock: Stock; onClose: () => void }) 
   }, [date]);
 
   const currency = store.currency.value;
+  const grew = isPast && past?.asked === date && past.found ? past.found.splits.filter((split) => split.date > past.found!.date).reduce((product, split) => product * split.ratio, 1) : 1;
   const pastFound = isPast && past?.asked === date ? past.found : null;
   const quote = isPast ? pastFound : store.priceNow(stock);
   const priceAvailable = quote !== null;
@@ -132,7 +134,9 @@ function TradeDialog({ stock, onClose }: { stock: Stock; onClose: () => void }) 
           {isPast
             ? pastFound && pastFound.date !== date
               ? `Markets were closed, so this uses the ${dayLabel(pastFound.date)} close.`
-              : "The price is that day’s close."
+              : grew !== 1
+                ? `The price is that day’s close. The stock has split since, so 1 share then is ${shareCount(grew)} now.`
+                : "The price is that day’s close."
             : !store.isMarketOpen.value
               ? "Markets are closed, so this uses the latest price."
             : addsMoney
@@ -168,7 +172,7 @@ function TradeDialog({ stock, onClose }: { stock: Stock; onClose: () => void }) 
           <Row label={`Estimated total (${currency})`} value={formatMoney(price * numShares)} strong />
           <div class="border-t border-line pt-2" />
           <Row label="Cash available" value={formatMoney(cash)} />
-          <Row label="Shares owned" value={String(ownedShares)} />
+          <Row label={grew === 1 ? "Shares owned" : "Shares owned now"} value={shareCount(ownedShares)} />
         </dl>
 
         {tradeType === "BUY" && !store.inAccount.value && (

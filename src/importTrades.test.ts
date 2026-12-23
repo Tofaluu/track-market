@@ -291,3 +291,9 @@ it("keeps the currency of shares moved in, and says which column is missing", ()
   expect(readTrades("Date,Symbol,Action,Quantity,Currency\n2025-03-04,T,TRANSFER_IN,300,CAD").rows[0]).toMatchObject({ isTransfer: true, currency: "CAD" });
   expect(() => readTrades("Trade Date,Description,Action,Quantity,Price\n2025-03-04,ROYAL BANK,Buy,3,150")).toThrow("no Symbol column");
 });
+
+it("leaves options out by name instead of reading them as shares", () => {
+  const { rows, unread } = readTrades("Run Date,Action,Symbol,Quantity,Price\n03/03/2025,YOU BOUGHT OPENING TRANSACTION, -GM250321C50,5,1.2\n03/04/2025,YOU BOUGHT,KO,3,70");
+  expect(rows.map((row) => row.symbol)).toEqual(["KO"]);
+  expect(unread).toEqual(["5 GM options on 2025-03-03 (only shares are covered)"]);
+});

@@ -37,6 +37,12 @@ export function TradeHistory({ holdings }: { holdings: PortfolioMoves["holdings"
   const canCompare = (trade: Trade) => bySymbol.has(trade.symbol);
   const switches = switchesOf(trades.filter(canCompare), (trade) => worthNow(trade, bySymbol.get(trade.symbol)!) - trade.price);
   const nameOf = (symbol: string) => companyName(bySymbol.get(symbol)!.stock.name);
+  const answers = trades.flatMap((trade) => {
+    const holding = trade.reason && !isGone(trade.symbol) ? bySymbol.get(trade.symbol) : undefined;
+    const next = holding && since(trade, holding);
+    return next ? [Math.abs(next.own) < TELLING * trade.price * trade.quantity ? 0 : Math.sign(next.own)] : [];
+  });
+  const [right, wrong] = [1, -1].map((answer) => answers.filter((found) => found === answer).length);
   const tint = (part: number) => (part >= 0 ? "text-up" : "text-down");
   return (
     <section aria-labelledby="trades-heading" class="mt-4 text-sm">
@@ -49,6 +55,14 @@ export function TradeHistory({ holdings }: { holdings: PortfolioMoves["holdings"
             Selling {missed > 0 ? "cost you" : "saved you"} {formatMoney(Math.abs(missed))} so far.
           </strong>{" "}
           That’s what the shares you sold would have {missed > 0 ? "gained" : "lost"} since, not counting what you did with the money.
+        </p>
+      )}
+      {answers.length > 1 && (
+        <p class="mt-1 max-w-prose leading-relaxed text-ink-muted">
+          <strong class="font-semibold text-ink">
+            {right + wrong === 0 ? "No answer yet on your reasons for buying." : `Your reasons for buying: ${right} right so far, ${wrong} not${answers.length > right + wrong ? `, ${answers.length - right - wrong} too early to say` : ""}.`}
+          </strong>{" "}
+          Only what the company did itself counts.
         </p>
       )}
       <ul class="mt-2 divide-y divide-line border-y border-line">

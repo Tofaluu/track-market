@@ -104,6 +104,8 @@ If any price can't be loaded, including a sector fund's, nothing is shown. Leavi
 
 "The same money left in VT" puts every deposit into the fund on the day it arrived and never touches it, with dividends reinvested. A second account explains the gap: it buys and sells the fund whenever you bought and sold anything. You against that one is what your picks did. That one against the fund left alone is what selling and holding cash did, including sale money you may really have spent elsewhere.
 
+Practice money that no trade ever needed is left out of both, since nobody chose to hold it. The page says how much that was.
+
 In that second account, each buy spends the same *share* of its cash as yours did, and each sale sells the same share of what that buy became. Copying the dollar amounts instead breaks once you sell a big winner: the fund never grew that much, so the account would sell shares it doesn't have, and its value goes below zero. Tests check that it can't, and that an account holding only the fund matches it exactly.
 
 ## What it can't tell you

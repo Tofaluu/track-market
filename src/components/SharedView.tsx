@@ -31,7 +31,7 @@ export function SharedView({ move }: { move: SharedMove }) {
         <div class="mt-8">
           <Breakdown rows={rows.filter((row) => row.cause || Math.abs(row.part) >= 0.0005)} total={totalOf(parts)} format={formatPart} />
         </div>
-        {move.line && <Line line={move.line} from={from} to={to} yardstick={yardstick} />}
+        {move.line && <Line line={exactEnds(move.line, totalOf(parts), versus)} from={from} to={to} yardstick={yardstick} />}
         {chance !== null && (
           <p class="mt-6 text-sm leading-relaxed text-ink-muted">
             Chance alone would move the companies’ own part that far {chance < 0.01 ? "less than 1%" : `about ${Math.round(chance * 100)}%`} of the time.
@@ -48,6 +48,12 @@ export function SharedView({ move }: { move: SharedMove }) {
     </div>
   );
 }
+
+/** The line is stored in rougher steps than the headline, so its ends are taken from there. */
+const exactEnds = ({ yours, fund }: NonNullable<SharedMove["line"]>, total: number, versus: number | null) => ({
+  yours: [...yours.slice(0, -1), total],
+  fund: versus === null ? fund : [...fund.slice(0, -1), total - versus],
+});
 
 function Line({ line: { yours, fund }, from, to, yardstick }: { line: NonNullable<SharedMove["line"]>; from: string; to: string; yardstick: string }) {
   const all = [0, ...yours, ...fund];

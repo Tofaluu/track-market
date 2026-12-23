@@ -179,6 +179,12 @@ export function readTrades(text: string, readsDayFirst = false): { rows: ImportR
     // Schwab writes the day it settled first: "07/02/2025 as of 07/01/2025"
     const date = dateIn(cell("date").replace(/^.* as of /i, ""), dayFirst);
     const symbol = cell("symbol").toUpperCase().replace(/^(TSX|TSE|NYSE|NASDAQ):/, "").replace(/^\./, "").replace(/[ /]/, ".").replace(/^DLR[.-]U(\.TO)?$/, "DLR.U");
+    // The option's own name, as in GM250321C50 or GM 250321C00050000
+    const option = /^-?([A-Z]{1,6})\s*\d{6}[CP]\d/.exec(cell("symbol").trim().toUpperCase())?.[1];
+    if (option && date) {
+      unread.push(`${quantity || ""} ${option} option${quantity === 1 ? "" : "s"} on ${date} (only shares are covered)`.trim());
+      return [];
+    }
     if (!trade_type && date && quantity > 0 && /^[A-Z][A-Z0-9.-]{0,9}$/.test(symbol) && !actions.some((action) => NOT_SHARES.test(action)) && actions.some(Boolean)) {
       unread.push(`${quantity} ${symbol}${actions.some((action) => /^(bto|sto|btc|stc|oexp|oasgn|oexcs|oca)$/i.test(action)) ? " option" : ""} on ${date} (“${actions.find(Boolean)}” isn’t something TrackMarket can read)`);
       return [];
@@ -274,7 +280,9 @@ const SHARE_CLASSES: Record<string, string> = { BRKA: "BRK-A", BRKB: "BRK-B", BF
 const RENAMED: Record<string, [symbol: string, on: string]> = {
   FB: ["META", "2022-06-09"], SQ: ["XYZ", "2025-01-21"], ANTM: ["ELV", "2022-06-28"], UTX: ["RTX", "2020-04-03"], PCLN: ["BKNG", "2018-02-27"],
   FI: ["FISV", "2025-11-11"], ABC: ["COR", "2023-08-30"], NLOK: ["GEN", "2022-11-08"], WLTW: ["WTW", "2022-01-10"], SPLG: ["SPYM", "2025-10-31"], MMC: ["MRSH", "2026-01-14"], AMRK: ["GOLD", "2025-12-02"], GOLD: ["B", "2025-05-09"], BLL: ["BALL", "2022-05-10"], PKI: ["RVTY", "2023-05-16"],
-  GPS: ["GAP", "2024-08-22"], FLT: ["CPAY", "2024-03-25"],
+  GPS: ["GAP", "2024-08-22"], FLT: ["CPAY", "2024-03-25"], LB: ["BBWI", "2021-08-03"], PEAK: ["DOC", "2024-03-04"], HCP: ["DOC", "2019-11-05"], RE: ["EG", "2023-07-10"], HFC: ["DINO", "2022-03-15"],
+  CTL: ["LUMN", "2020-09-18"], HRS: ["LHX", "2019-07-01"], BBT: ["TFC", "2019-12-09"], TMK: ["GL", "2019-08-09"], ADS: ["BFH", "2022-04-04"], FBHS: ["FBIN", "2022-12-15"], NYCB: ["FLG", "2024-10-28"],
+  ZI: ["GTM", "2025-05-14"], "RDS.A": ["SHEL", "2022-01-31"], TOT: ["TTE", "2021-06-11"], ARNC: ["HWM", "2020-04-01"], JEC: ["J", "2019-12-10"], SYMC: ["GEN", "2019-11-05"],
 };
 /** The same, for companies whose letters changed in Toronto too */
 const RENAMED_BOTH: Record<string, [symbol: string, on: string]> = { "BAM.A": ["BN", "2022-12-12"], BAM: ["BN", "2022-12-12"], SNC: ["ATRL", "2023-09-18"], VRX: ["BHC", "2018-07-16"] };
@@ -377,7 +385,7 @@ export async function buildTrades(rows: ImportRow[], now = new Date()): Promise<
       };
       let listed = await findListed(all);
       // Only then the smaller Canadian exchanges, which few files need
-      if (listed.length === 0 && !group[0].symbol.includes(".")) listed = await findListed([".V", ".NE", ".CN"].map((exchange) => ({ symbol: group[0].symbol + exchange, priced: group[0].currency ?? "CAD" })));
+      if (listed.length === 0 && group[0].currency !== "USD" && !group[0].symbol.includes(".")) listed = await findListed([".V", ".NE", ".CN"].map((exchange) => ({ symbol: group[0].symbol + exchange, priced: group[0].currency ?? "CAD" })));
       if (histories.get(all[0].symbol)!.isUnanswered || (listed.length === 0 && all.some(({ symbol }) => histories.get(symbol)!.isUnanswered))) {
         skipped.add(`${group[0].symbol} (Yahoo Finance didn’t answer. Go back and read the file again in a minute.)`);
         return;

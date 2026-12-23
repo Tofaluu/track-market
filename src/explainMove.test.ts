@@ -18,7 +18,7 @@ it("doesn't pick a cause when two parts are about the same", () => {
 });
 
 it("never blames a part that pushed the other way", () => {
-  expect(say(-0.05, 0.01, 0.06).headline).toBe("Up 2.0% today, mostly NVIDIA itself.");
+  expect(say(-0.05, 0.01, 0.06).headline).toBe("Up 2.0% today. NVIDIA itself lifted it, but the US market held it back.");
 });
 
 it("has no cause for a price that didn't move", () => {
@@ -32,8 +32,8 @@ it("points to the news only when the company's own part is far outside its norma
 });
 
 it("names the two that pushed hardest when no one cause did most of it", () => {
-  const parts = { ...NO_PARTS, market: -255, sector: -330, own: 315, currency: -130 };
-  expect(explainPortfolio(parts, 100_000, "today", (amount) => `$${amount}`).headline).toBe("Down $400 (0.4%) today, mostly your sectors and the market.");
+  const parts = { ...NO_PARTS, market: -255, sector: -330, own: 100, currency: -130 };
+  expect(explainPortfolio(parts, 100_000, "today", (amount) => `$${amount}`).headline).toBe("Down $615 (0.6%) today, mostly your sectors and the market.");
 });
 
 it("names the loudest day inside a quiet stretch", () => {
@@ -41,4 +41,12 @@ it("names the loudest day inside a quiet stretch", () => {
   const benchmarks = { market: { symbol: "SPY", name: "The US market" } };
   const { detail } = explainMove({ ...day("", 0.01), usual: 0.02 }, "Shopify", benchmarks, "over the past month", undefined, [day("2024-08-02", -0.04), day("2024-08-05", 0.06), day("2024-08-06", -0.01)]);
   expect(detail).toBe("Shopify’s own part is within its normal range overall. Its most unusual day was Aug\u00a05, 2024: +6.0% on its own.");
+});
+
+it("says what pulled the other way when it pulled hard", () => {
+  // Intel over five years: the market more than doubled it, and the company lost half of that
+  const parts = { market: 0.6, sector: 0.22, own: -0.72 };
+  const split = { ...parts, total: 0.107, usual: 0.5, follows: 1, marketMove: 0.8, sectorMove: 0.2 };
+  const benchmarks = { market: { symbol: "SPY", name: "The US market" }, sector: { symbol: "SMH", name: "Chip stocks" } };
+  expect(explainMove(split, "Intel", benchmarks, "over the past 5 years").headline).toBe("Up 10.7% over the past 5 years. The US market lifted it, but Intel itself held it back.");
 });

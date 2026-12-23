@@ -23,6 +23,18 @@ export function mainCause<T extends { size: number }>(parts: T[], direction: num
   return first.push > 0 && first.push >= total / 2 && first.push >= 1.3 * Math.max(0, second.push) ? first.part : null;
 }
 
+/**
+ * When something pulled nearly as hard the other way, naming only the winner tells the wrong story: a stock can be up
+ * with the market while the company itself lost half. Says both, or null when nothing pulled back that hard.
+ */
+export function tugOfWar(parts: { size: number; text: string }[], direction: number): string | null {
+  const pushes = parts.map(({ size, text }) => ({ push: size * direction, text })).sort((a, b) => b.push - a.push);
+  const [first, last] = [pushes[0], pushes[pushes.length - 1]];
+  if (!(first.push > 0) || -last.push < first.push / 2) return null;
+  const start = first.text[0].toUpperCase() + first.text.slice(1);
+  return direction > 0 ? `${start} lifted it, but ${last.text} held it back.` : `${start} pulled it down, but ${last.text} held it up.`;
+}
+
 const dayName = (date: string) =>
   new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: date.slice(0, 4) === String(new Date().getFullYear()) ? undefined : "numeric", timeZone: "UTC" }).replace(" ", "\u00a0");
 
@@ -48,6 +60,18 @@ export function explainMove(split: Explained, company: string, benchmarks: Bench
     ],
     direction,
   );
+  const isAhead = sizes.sector > 0;
+  const tug =
+    percent === "0.0"
+      ? null
+      : tugOfWar(
+          [
+            { size: sizes.market, text: midSentence(benchmarks.market.name) },
+            { size: sizes.sector, text: `${sectorName} ${isAhead ? "beating" : "lagging"} the market` },
+            { size: sizes.own, text: `${company} itself` },
+          ],
+          direction,
+        );
   const cause = percent === "0.0" ? "" : (main?.text ?? "with no single cause");
 
   const strays = Math.abs(split.own) / (split.usual || Infinity);
@@ -63,6 +87,7 @@ export function explainMove(split: Explained, company: string, benchmarks: Bench
         ? `${ownPart} is bigger than usual.`
         : `${ownPart} is within its normal range, so there may be no news behind it.`;
 
+  if (tug) return { headline: `${headline}. ${tug}`, detail };
   return { headline: cause ? `${headline}, ${cause}.` : `${headline}.`, cause: cause ? main?.cause : undefined, detail };
 }
 
@@ -90,16 +115,16 @@ export function explainPortfolio(parts: MoneyParts, before: number, when: string
     Math.sign(total),
   );
   // Without one cause, the two that pushed hardest the same way say more than nothing
-  const pair = mainPair(
-    [
-      { size: parts.market, text: "the market" },
-      { size: parts.sector, text: "your sectors" },
-      { size: parts.own, text: "your companies" },
-      { size: parts.currency, text: currency },
-    ],
-    Math.sign(total),
-  );
+  const named = [
+    { size: parts.market, text: "the market" },
+    { size: parts.sector, text: "your sectors" },
+    { size: parts.own, text: "your companies" },
+    { size: parts.currency, text: currency },
+  ];
+  const pair = mainPair(named, Math.sign(total));
+  const tug = tugOfWar([...named, { size: parts.timing, text: "the timing of your trades" }, { size: parts.unknown, text: "stocks that couldn’t be split" }], Math.sign(total));
   const percent = Math.abs((total / before) * 100).toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
   const moved = `${total > 0 ? "Up" : "Down"} ${money(Math.abs(total))} (${percent}%) ${when}`;
+  if (tug && (main || !contrast)) return { headline: `${moved}. ${tug}` };
   return { headline: main ? `${moved}, ${main.text}.` : contrast ? `${moved}. ${contrast}` : `${moved}, ${pair ?? "with no single cause"}.`, cause: main?.cause };
 }

@@ -110,7 +110,7 @@ test("switching stock with a stretch selected starts clean", async ({ page }) =>
   await expect(why).toContainText(/from \w+\s\d+, 2026 to/);
   await page.getByRole("button", { name: /^AAPL/ }).click();
   await expect(page.getByRole("heading", { name: "Apple" })).toBeVisible();
-  await expect(why).toContainText("over the past 6 months, ");
+  await expect(why).toContainText("over the past 6 months");
   await expect(why).toContainText("Apple itself");
   await expect(page.getByRole("button", { name: "Back to live" })).toHaveCount(0);
 });

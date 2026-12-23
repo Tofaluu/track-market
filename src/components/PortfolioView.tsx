@@ -1,4 +1,5 @@
 // The home screen: what the portfolio did, and why.
+import { Fragment } from "preact";
 import { signal } from "@preact/signals";
 import { explainPortfolio, formatPart } from "../explainMove";
 import { companyName, formatMoney } from "../format";
@@ -130,6 +131,13 @@ export function focusSearch() {
   setTimeout(() => search()?.focus());
 }
 
+/** The first day of the same month a stock's own chart shows, which is measured from the close before it. */
+function monthBefore(date: string): string {
+  const [year, month, day] = date.split("-").map(Number);
+  // The 31st of a shorter month is its last day
+  return new Date(Date.UTC(year, month - 2, Math.min(day, new Date(Date.UTC(year, month - 1, 0)).getUTCDate()))).toISOString().slice(0, 10);
+}
+
 function Portfolio({ moves }: { moves: PortfolioMoves }) {
   const period = chosenPeriod.value ?? "all";
   const detail = chosenDetail.value;
@@ -140,7 +148,7 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
   const [rangeFrom, rangeTo] = range ? [dates.indexOf(range.from), dates.indexOf(range.to)] : [-1, -1];
   const isRange = rangeFrom >= 0 && rangeTo > rangeFrom;
   // The day the period is measured from; -1 is the cash before the first trade
-  const startIndex = isRange ? rangeFrom : period === "all" ? -1 : Math.max(-1, last - (period === "day" ? 1 : MONTH_DAYS));
+  const startIndex = isRange ? rangeFrom : period === "all" ? -1 : period === "day" ? last - 1 : dates.filter((date) => date < monthBefore(dates[last])).length - 1;
   const endIndex = isRange ? rangeTo : last;
   const startDate = startIndex < 0 ? "" : dates[startIndex];
   const endDate = dates[endIndex];
@@ -211,9 +219,12 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
   const made = isWhole ? yearlyReturn(payments, { date: endDate, amount: values[last] - idle[last] }) : null;
   const yearly = made !== null && Math.abs(made) >= 0.0005 ? made : null;
   const yearlyInFund = yearly !== null && held.length > 0 ? yearlyReturn(payments, { date: endDate, amount: held[held.length - 1] - idle[last] }) : null;
+  const spare = isWhole ? idle[last] : 0;
+  const hasSpare = spare >= invested * 0.02;
   const facts = [
+    hasSpare && `That compares the ${formatMoney(invested - spare)} you’ve used, and leaves out the ${formatMoney(spare)} you never spent.`,
     isWhole && store.isFunded.value && payments.length > 1 && `You put in ${formatMoney(invested)} in all.`,
-    yearly !== null && `That’s ${formatPart(yearly)} a year on the money you put in${yearlyInFund === null ? "" : `, against ${formatPart(yearlyInFund)} in ${yardstickName.replace(".TO", "")}`}.`,
+    yearly !== null && `That’s ${formatPart(yearly)} a year on the money you ${hasSpare ? "used" : "put in"}${yearlyInFund === null ? "" : `, against ${formatPart(yearlyInFund)} in ${yardstickName.replace(".TO", "")}`}.`,
     dividends >= 1 && `Includes ${formatMoney(dividends)} in dividends${spunOff ? " and spin-offs" : ""}.`,
   ].filter(Boolean);
   // Had the fund been bought and sold in place of every stock, only the picks would differ. The rest is from not staying in.
@@ -385,7 +396,7 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
         )}
         {store.missing.value.length > 0 && (
           <p class="mt-3 max-w-prose text-sm leading-relaxed text-ink-muted">
-            {store.missing.value.join(", ")} {store.missing.value.length === 1 ? "isn’t" : "aren’t"} counted, with no prices to go by. Companies that disappear were bought out or failed, so your real record could be better or worse.
+            {store.missing.value.join(", ")} {store.missing.value.length === 1 ? "isn’t" : "aren’t"} counted, with no prices to go by. They may have been bought out, failed or changed their letters, so your real record could be better or worse.
           </p>
         )}
       </RandomPickers>
@@ -447,7 +458,8 @@ function Holdings({ rows, cashPart, accountValue, otherCurrency }: { rows: Holdi
         </thead>
         <tbody class="divide-y divide-line">
           {rows.map(({ stock, parts, total, worth, invested }) => (
-            <tr key={stock.symbol} class={isGone(stock.symbol) ? "" : "cursor-pointer transition-colors hover:bg-raised"} onClick={() => !isGone(stock.symbol) && store.open(stock.symbol)}>
+            <Fragment key={stock.symbol}>
+            <tr class={`max-sm:border-b-0 ${isGone(stock.symbol) ? "border-b!" : "cursor-pointer transition-colors hover:bg-raised"}`} onClick={() => !isGone(stock.symbol) && store.open(stock.symbol)}>
               <th scope="row" class="max-w-40 py-2.5 text-left font-normal">
                 <button type="button" disabled={isGone(stock.symbol)} class="block w-full text-left">
                   <span class="font-semibold text-ink">{isGone(stock.symbol) ? stock.name : stock.symbol}</span>
@@ -469,6 +481,14 @@ function Holdings({ rows, cashPart, accountValue, otherCurrency }: { rows: Holdi
               <td class={`${cell} hidden sm:table-cell`}>{amount(parts.own)}</td>
               {hasCurrency && <td class={`${cell} hidden lg:table-cell`}>{amount(parts.currency)}</td>}
             </tr>
+            {(parts.market !== 0 || parts.own !== 0) && (
+              <tr class="sm:hidden">
+                <td colSpan={3} class="pb-2.5 text-xs tabular-nums text-ink-subtle">
+                  Market {amount(parts.market)} · Sector {amount(parts.sector)} · Itself {amount(parts.own)}
+                </td>
+              </tr>
+            )}
+            </Fragment>
           ))}
           <tr>
             <th scope="row" class="py-2.5 text-left font-normal text-ink-muted">

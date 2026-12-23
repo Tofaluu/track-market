@@ -219,6 +219,8 @@ class StockStore {
       if (!stock.sector && symbol.endsWith(".US")) stock = await findStock(symbol.slice(0, -3));
       if (!stock.sector) {
         const wasAnswered = (await searchListings(formatYahooSymbol(symbol))) !== null;
+        const { value: shown } = this.selectedSymbol;
+        history.replaceState(null, "", shown ? `#/${formatYahooSymbol(shown)}` : location.pathname + location.search);
         return this.showToast(wasAnswered ? `${symbol} isn’t a US or Canadian stock TrackMarket can find.` : `Yahoo Finance didn’t answer, so ${symbol} couldn’t be opened. Try again in a minute.`);
       }
       symbol = stock.symbol;
