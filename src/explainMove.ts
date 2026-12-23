@@ -70,6 +70,7 @@ export function explainPortfolio(parts: MoneyParts, before: number, when: string
       { size: parts.own, cause: "company" as const, text: "mostly your companies themselves" },
       { size: parts.currency, cause: undefined, text: `mostly ${currency}` },
       { size: parts.timing, cause: undefined, text: "mostly the timing of your trades" },
+      { size: parts.unknown, cause: undefined, text: "mostly from before it could be split" },
     ],
     Math.sign(total),
   );

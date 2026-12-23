@@ -28,8 +28,8 @@ export function Toolbar() {
             class="flex items-center gap-1.5 text-xs text-ink-muted"
             title={
               isOpen
-                ? "NYSE, NASDAQ and TSX are open now"
-                : "Markets are closed. Prices show the last close."
+                ? "The US markets are open now"
+                : "The US markets are closed. Prices show the last close."
             }
           >
             <span class={`h-1.5 w-1.5 rounded-full ${isOpen ? "bg-up" : "bg-ink-faint"}`} aria-hidden="true" />

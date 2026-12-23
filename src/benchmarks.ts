@@ -87,12 +87,12 @@ const BY_HAND = new Map<string, Benchmark>(
 
 export const isFund = (stock: Pick<Stock, "name" | "sector">) => stock.sector === "ETF" || /\b(ETF|Index)\b/.test(stock.sector);
 
-// Funds holding most of a stock market, so all of their movement is the market's. Any other fund keeps a part of its own.
+// Funds holding most of a stock market, so all of their movement is the market's. Any other fund keeps a part of its own,
+// including ones that lean one way, like the Nasdaq 100 or small companies.
 const BROAD_FUNDS = new Set(
   (
-    "SPY VOO IVV SPLG SPYM VTI ITOT SCHB SCHX VV RSP QQQ QQQM DIA IWM IJR IJH MDY VO VB VXF VUG VTV IWF IWB IWV DFAC DFUS " +
-    "VT ACWI VXUS IXUS VEA VWO IEFA IEMG EFA EEM VGK " +
-    "XEQT VEQT ZEQT TEQT HEQT XIC XIU VCN ZCN HXT VFV ZSP XUS XSP VSP VUN XUU HXS XAW VXC VIU VEE XEF XEC ZEA ZEM"
+    "SPY VOO IVV SPLG SPYM VTI ITOT SCHB SCHX VV IWB IWV DFAC DFUS VT ACWI " +
+    "XEQT VEQT ZEQT TEQT HEQT XIC XIU VCN ZCN HXT VFV ZSP XUS XSP VSP VUN XUU HXS XAW VXC"
   ).split(" "),
 );
 export const isBroadFund = (stock: Pick<Stock, "symbol" | "name" | "sector">) => isFund(stock) && BROAD_FUNDS.has(stock.symbol.replace(/\.(TO|US)$/, ""));

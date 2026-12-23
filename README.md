@@ -16,6 +16,7 @@
 - **Points to the news only when there is some to find.** When a company moves far more than it usually does on its own, its recent headlines appear beside it.
 - **Tells skill from luck.** Your picks added $2,000 beyond their markets and sectors. Chance alone would do that 76% of the time, and it says so, along with how many more years it would take to tell. It holds up even if you check every day.
 - **Puts you among 1,000 people who picked blindly.** Each one put the same money in the same sectors on the same days, but drew the companies at random. One dot each, and a line where you landed.
+- **Warns you before you double up.** Before you buy, it says how much the stock moves with what you already own, and what it would do to your biggest bet.
 - **Shows what you're really betting on.** Six stocks can still be one bet. It works out how much of your daily swings come from the market, each sector and each company, and what a 10% market drop would usually do to you.
 - **Follows up on every trade.** What each stock did after you bought or sold it, and how much of that was the company.
 - **Works on your real trades.** Import the CSV your broker exports, in US or Canadian dollars. Splits, spin-offs and dividends are handled, and every price is checked against what the stock really traded at that day, which also tells AT&T from Telus. Money goes in on the days your trades needed it. The file stays in your browser. Or practise with $100,000, buying today or on any past date.

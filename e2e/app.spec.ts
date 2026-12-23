@@ -311,8 +311,16 @@ test("dividends count, and trades can be saved to a file", async ({ page }) => {
 
 test("a portfolio can be put among a thousand blind picks", async ({ page }) => {
   await openApp(page);
-  await page.getByRole("button", { name: "Find out" }).click();
   const pickers = page.getByRole("region", { name: /blind picks/ });
+  await pickers.scrollIntoViewIfNeeded();
   await expect(pickers).toContainText(/Your companies did better than [\d,]+ of 1,000/);
   await expect(pickers.locator("circle")).toHaveCount(1000);
+});
+
+test("buying shows what it does to the bets already made", async ({ page }) => {
+  await openApp(page, "/#/XOM");
+  await page.getByRole("button", { name: "Trade", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Shares").fill("5");
+  await expect(dialog.getByText(/^It moves .* what you already own\./)).toBeVisible();
 });

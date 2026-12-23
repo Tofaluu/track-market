@@ -63,7 +63,7 @@ export const linkTo = (symbol: string, range: DateRange) => `${location.origin}$
 async function findStock(symbol: string): Promise<Stock> {
   const known = stockFromSymbol(symbol);
   if (known.sector) return known;
-  const listing = (await searchListings(symbol.replace(/\.US$/, "")))?.find((found) => found.symbol === symbol);
+  const listing = (await searchListings(formatYahooSymbol(symbol)))?.find((found) => found.symbol === symbol);
   return listing ? newStock(listing) : known;
 }
 

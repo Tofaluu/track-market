@@ -64,12 +64,29 @@ describe("holdingHistory", () => {
   });
 });
 
-it("sameMoneyIn follows the fund from the day the money went in", () => {
-  const buy = [trade("2026-03-02", "RY", "BUY", 10, 100)];
-  const bought = market.find((day) => day.date === "2026-03-02")!.close;
-  const [start, end] = sameMoneyIn(market, buy, ["2026-03-02", market[299].date]);
-  expect(start).toBeCloseTo(0, 6);
-  expect(end).toBeCloseTo(1000 * (last(market) / bought - 1), 6);
+describe("sameMoneyIn", () => {
+  const [day1, day2, day3, end] = [market[40], market[90], market[140], market[299]];
+  const dates = market.slice(40).map((day) => day.date);
+
+  it("follows the fund from the day the money went in", () => {
+    const worth = sameMoneyIn(market, [trade(day1.date, "RY", "BUY", 10, 100)], dates, 1000);
+    expect(worth[0]).toBeCloseTo(1000, 6);
+    expect(last(worth.map((close) => ({ date: "", close })))).toBeCloseTo((1000 * end.close) / day1.close, 6);
+  });
+
+  it("matches an account that held the fund all along", () => {
+    const own = [trade(day1.date, "SPY", "BUY", 5, day1.close), trade(day2.date, "SPY", "SELL", 2, day2.close), trade(day3.date, "SPY", "BUY", 1, day3.close)];
+    const cash = 10_000 - 5 * day1.close + 2 * day2.close - day3.close;
+    expect(sameMoneyIn(market, own, dates, 10_000).at(-1)).toBeCloseTo(cash + 4 * end.close, 6);
+  });
+
+  it("never sells what it hasn't got, however well the stock did", () => {
+    // Up 100-fold, all sold, and all of it put into something else the same day
+    const winner = [trade(day1.date, "NVDA", "BUY", 10, 1), trade(day2.date, "KO", "BUY", 10, 100), trade(day2.date, "NVDA", "SELL", 10, 100)];
+    const worth = sameMoneyIn(market, winner, dates, 0, [{ date: day1.date, amount: 10 }]);
+    expect(Math.min(...worth)).toBeGreaterThan(5);
+    expect(worth.at(-1)).toBeCloseTo((10 * end.close) / day1.close, 6);
+  });
 });
 
 describe("ledger", () => {
@@ -131,6 +148,16 @@ describe("holdingMove", () => {
     const parts = holdingMove(holding).between("", "2027-01-01");
     expect(totalOf(parts)).toBeCloseTo(10 * (winner[699].close - bought.close), 6);
     expect(parts.own).toBeGreaterThan(0.9 * totalOf(parts));
+  });
+
+  it("doesn't call days it can't split the company's own doing", () => {
+    const early = [trade("2026-02-02", "NVDA", "BUY", 10, closes.NVDA.find((day) => day.date === "2026-02-02")!.close)];
+    const days = splitDays(closes.NVDA, market, chips).filter((day) => day.date > "2026-06-01");
+    const holding = { trades: early, closes: closes.NVDA, days, rates: null, dividends: [{ date: "2026-03-10", amount: 1 }] };
+    const parts = holdingMove(holding).between("", "2026-05-29");
+    expect(parts.unknown).not.toBe(0);
+    expect(totalOf(parts)).toBeCloseTo(parts.unknown + parts.timing, 6);
+    expect(totalOf(parts)).toBeCloseTo(totalOf(addParts(holdingHistory(holding).filter((day) => day.date <= "2026-05-29"))), 6);
   });
 
   it("sells the shares bought first, first", () => {

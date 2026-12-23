@@ -7,6 +7,7 @@ import { pastPrice, type PastPrice } from "../importTrades";
 import { fetchDailyHistory, formatYahooSymbol, tradingDay, type StockSplit } from "../services/yahooFinance";
 import { Dialog, DialogHeader } from "./Dialog";
 import { dayLabel } from "./PortfolioChart";
+import { TradeEffect } from "./TradeEffect";
 import { btn, input, segment, segmented, size } from "./ui";
 
 type TradeModalProps = {
@@ -166,6 +167,8 @@ function TradeDialog({ stock, onClose }: { stock: Stock; onClose: () => void }) 
           <Row label="Cash available" value={formatMoney(cash)} />
           <Row label="Shares owned" value={String(ownedShares)} />
         </dl>
+
+        {tradeType === "BUY" && !isPast && <TradeEffect stock={stock} amount={price * numShares} />}
 
         {(errorMsg || exceedsLimit) && (
           <p role="alert" class="text-sm text-down">

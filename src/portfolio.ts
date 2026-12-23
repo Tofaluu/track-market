@@ -3,6 +3,7 @@ import { computed, effect, signal } from "@preact/signals";
 import { asHeld, splitDays, withDividends, type DailyClose, type DaySplit } from "./attribution";
 import { benchmarksFor, isBroadFund, isFund } from "./benchmarks";
 import { ratesBetween } from "./currency";
+import type { ExposedHolding } from "./exposure";
 import { companyName } from "./format";
 import type { Payment, Trade } from "./ledger";
 import { loadSplit } from "./loadSplit";
@@ -72,6 +73,27 @@ async function splitOf(stock: Stock, closes: DailyClose[], range: Range, countsD
   const market = countsDividends ? withDividends(fund.closes, fund.dividends) : fund.closes;
   return { days: market.length > 0 ? splitDays(closes, market).map((day) => ({ ...day, sector: day.own, own: 0, usual: Infinity })) : [], sector: companyName(stock.name) };
 }
+
+/** A stock that isn't owned yet, ready to be put beside the ones that are. */
+export async function exposedStock(stock: Stock): Promise<Omit<ExposedHolding, "worth">> {
+  const { closes, dividends } = await historyOf(stock, "2y");
+  const { days, sector } = await splitOf(stock, withDividends(closes, dividends), "2y", true);
+  return { company: companyName(stock.name), sector, days, marketMoves: isBroadFund(stock) ? movesOf(closes) : undefined };
+}
+const movesOf = (closes: DailyClose[]) => new Map(closes.slice(1).map((point, i) => [point.date, point.close / closes[i].close - 1]));
+
+/** What's owned now, as the exposure needs it. */
+export const exposedHoldings = (holdings: HoldingMoves[]): (ExposedHolding & { symbol: string })[] =>
+  holdings
+    .map(({ stock, history, closes, days, sector, isBroadFund }) => ({
+      symbol: stock.symbol,
+      worth: history[history.length - 1].worth,
+      company: companyName(stock.name),
+      sector,
+      days,
+      marketMoves: isBroadFund ? movesOf(closes) : undefined,
+    }))
+    .filter(({ worth }) => worth > 0);
 
 let latest = 0;
 
@@ -169,8 +191,7 @@ export async function refreshPortfolio() {
   const rates = ratesBetween(yardstick.currency, currency, usdToCad);
   const rateOn = rates && lookup(rates);
   const fundInAccount = rateOn ? fund.map(({ date, close }) => ({ date, close: close * rateOn(date) })) : fund;
-  let putIn = store.startingCash.peek();
-  const sameMoney = fund.length > 0 ? sameMoneyIn(fundInAccount, trades, dates).map((gain, i) => (putIn += deposits[i]) + gain) : [];
+  const sameMoney = fund.length > 0 ? sameMoneyIn(fundInAccount, trades, dates, store.startingCash.peek(), store.deposits.peek(), store.dividends.peek()?.paid ?? []) : [];
   moves.value = { trades, result: { trades, range, holdings, dates, values, deposits, yardstick: sameMoney, yardstickName: yardstick.symbol } };
 }
 

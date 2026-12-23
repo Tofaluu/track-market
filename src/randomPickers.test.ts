@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { draw, gainOf } from "./randomPickers";
+import { draw, everyWay, gainOf } from "./randomPickers";
 
 const dates = ["2026-02-02", "2026-02-03", "2026-02-04"];
 const series = (...closes: number[]) => closes.map((close, i) => ({ date: dates[i], close }));
@@ -20,4 +20,10 @@ it("never gives one person the same company twice, and always draws the same cro
   const crowd = draw([options, options], 50);
   expect(new Set(crowd)).toEqual(new Set([11]));
   expect(draw([options], 200)).toEqual(draw([options], 200));
+});
+
+it("goes through every way to pick when there are few", () => {
+  const options = [{ symbol: "A", gain: 1 }, { symbol: "B", gain: 10 }, { symbol: "C", gain: 100 }];
+  expect(everyWay([options, options])).toEqual([11, 11, 101, 101, 110, 110]);
+  expect(everyWay(Array.from({ length: 9 }, (_, i) => options.map(({ symbol, gain }) => ({ symbol: symbol + i, gain }))))).toBeNull();
 });

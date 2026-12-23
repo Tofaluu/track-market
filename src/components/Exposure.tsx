@@ -1,7 +1,6 @@
 // What the portfolio's ups and downs come from, using today's holdings.
 import { exposureOf } from "../exposure";
-import { companyName } from "../format";
-import type { PortfolioMoves } from "../portfolio";
+import { exposedHoldings, type PortfolioMoves } from "../portfolio";
 import { causeColour } from "./Breakdown";
 import { midSentence } from "../explainMove";
 
@@ -9,18 +8,10 @@ const percent = (share: number) => `${Math.round(share * 100)}%`;
 const SHOWN = 5;
 
 export function Exposure({ holdings }: { holdings: PortfolioMoves["holdings"] }) {
-  const held = holdings.filter(({ history }) => history[history.length - 1].worth > 0);
+  const held = exposedHoldings(holdings);
   // One stock is explained better on its own page
   if (held.length < 2) return null;
-  const exposure = exposureOf(
-    held.map(({ stock, history, closes, days, sector, isBroadFund }) => ({
-      worth: history[history.length - 1].worth,
-      company: companyName(stock.name),
-      sector,
-      days,
-      marketMoves: isBroadFund ? new Map(closes.slice(1).map((point, i) => [point.date, point.close / closes[i].close - 1])) : undefined,
-    })),
-  );
+  const exposure = exposureOf(held);
   if (!exposure) return null;
   const { sources, follows } = exposure;
   const shown = sources.filter((source) => source.share >= 0.01).slice(0, SHOWN);

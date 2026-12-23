@@ -86,7 +86,9 @@ The bound holds for looking again and again from one starting day. It does not h
 
 ### Against blind picks
 
-"You against 1,000 blind picks" replaces each of your companies with a random one from a list of 5 to 16 in the same sector fund, for the same money and the same days. Funds are left out. The lists are companies that are well known *today*, so they leave out the ones that failed, and the crowd does better than a real one would have.
+"You against blind picks" replaces each of your companies with a random one from a list of 5 to 16 in the same sector fund, for the same money and the same days. Funds are left out. The lists are companies that are well known *today*, so they leave out the ones that failed, and the crowd does better than a real one would have.
+
+It draws 1,000 times. Two companies can leave fewer ways to pick than that, so then it goes through every one. With a single company there is nothing to draw, so it lists what the same money would have made in each of the others.
 
 ## Dividends and money put in
 
@@ -94,11 +96,15 @@ The portfolio counts dividends, by Yahoo's ex-dividend dates and before tax. Eac
 
 An imported file says what was bought, not when money was deposited. The app assumes money went in on the day the cash ran short, and that sales stayed as cash. Percentages are the gain over everything put in.
 
+"The same money in VT" is an account that gets the same deposits. Each buy spends the same *share* of its cash as yours did, and each sale sells the same share of what that buy became. Copying the dollar amounts instead breaks once you sell a big winner: the fund never grew that much, so the account would sell shares it doesn't have, and its value goes below zero. Tests check that it can't, and that an account holding only the fund matches it exactly.
+
 ## What it can't tell you
 
 - **It describes, it doesn't prove.** The parts show what a stock moved along with, not what caused the move.
 - **Parts can be bigger than the move.** A stock that fell 27% while its sector soared can show a company part of −55%. The parts still add up; they just pull in opposite directions.
 - **Habits change.** A company that has just changed its business is still judged by last year's behaviour.
 - **A stock's own page follows its price**, so an ex-dividend day shows a small drop of its own there. Dividends are given beside it.
+- **New listings start unexplained.** A split needs about six months of prices, so what a stock did before that is shown as "Too early to split" and not credited to the company.
+- **Leaning funds aren't the market.** Funds of a whole market count as the market. Ones that lean one way, like the Nasdaq 100 or small companies, are split into the market and their own part.
 - **Some sectors have no fund.** Canadian telecoms are compared with the market alone, and the app says so. Canadian healthcare and consumer companies are compared with worldwide funds.
 - **Bitcoin stands in for a sector** for Coinbase and Strategy, because they follow it more closely than any fund of companies.

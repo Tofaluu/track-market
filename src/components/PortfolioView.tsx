@@ -165,6 +165,7 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
     { name: "The companies themselves", part: parts.own, cause: "company" },
     { name: otherCurrency, part: parts.currency },
     { name: "Timing of trades", part: parts.timing },
+    { name: "Too early to split", part: parts.unknown },
   ];
   // Exchange rates and timing only show when they mattered
   const shownParts = breakdown.filter((row) => row.cause || Math.abs(row.part) >= 0.5);
@@ -174,6 +175,8 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
   // Any record has a lucky stretch in it, so a stretch someone chose says nothing about luck
   const verdict = isWhole && last >= MONTH_DAYS ? judge(rows.flatMap((row) => row.bets)) : null;
   const isClear = verdict !== null && verdict.isClear && verdict.isAhead === parts.own > 0;
+  // With every company sold, there is nothing more to learn from waiting
+  const ownsCompanies = rows.some((row) => row.worth > 0 && holdings.some((holding) => holding.stock === row.stock && holding.isCompany));
   const spunOff = holdings.some((holding) => holding.hasSpinOff);
   const dividends = rows.reduce((sum, row) => sum + row.days.reduce((paid, day) => paid + day.dividends, 0), 0);
   const chartFrom = period === "month" && !isRange ? Math.max(0, startIndex) : 0;
@@ -188,7 +191,7 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
     const hash = toHash({
       from: dates[startIndex + 1],
       to: endDate,
-      parts: { market: share(parts.market), sector: share(parts.sector), own: share(parts.own), currency: share(parts.currency), timing: share(parts.timing) },
+      parts: { market: share(parts.market), sector: share(parts.sector), own: share(parts.own), currency: share(parts.currency), timing: share(parts.timing), unknown: share(parts.unknown) },
       versus: versus && share(versus),
       chance: verdict && verdict.chance,
       yardstick: yardstickName.replace(".TO", ""),
@@ -281,7 +284,7 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
             <strong class="font-semibold text-ink">{isClear ? "Hard to put down to luck." : parts.own < 0 ? "Could just be bad luck." : "Too early to call it skill."}</strong> The
             companies you picked {parts.own > 0 ? "added" : "cost you"} {formatMoney(Math.abs(parts.own))} beyond their markets and sectors. Chance alone would move them that far{" "}
             {verdict.chance < 0.01 ? "less than 1%" : `about ${Math.round(verdict.chance * 100)}%`} of the time.
-            {!isClear && ` At this pace it would take ${verdict.yearsToTell === null ? `more than ${MOST_YEARS} years` : `about ${yearsLabel(verdict.yearsToTell)} more`} to tell.`}
+            {!isClear && ownsCompanies && ` At this pace it would take ${verdict.yearsToTell === null ? `more than ${MOST_YEARS} years` : `about another ${yearsLabel(verdict.yearsToTell)}`} to tell.`}
           </p>
         )}
         {isRange && endIndex - startIndex >= MONTH_DAYS && (
@@ -371,7 +374,7 @@ function Holdings({ rows, accountValue, otherCurrency }: { rows: HoldingRow[]; a
                 <button type="button" class="block w-full text-left">
                   <span class="font-semibold text-ink">{stock.symbol}</span>
                   <span class="block truncate text-xs text-ink-muted">
-                    {quantities.has(stock.symbol) ? `${shareCount(quantities.get(stock.symbol)!)} shares` : "Sold"}
+                    {quantities.has(stock.symbol) ? `${shareCount(quantities.get(stock.symbol)!)} ${quantities.get(stock.symbol) === 1 ? "share" : "shares"}` : "Sold"}
                   </span>
                 </button>
               </th>

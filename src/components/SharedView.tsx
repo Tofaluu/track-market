@@ -15,6 +15,7 @@ export function SharedView({ move }: { move: SharedMove }) {
     { name: "The companies themselves", part: parts.own, cause: "company" },
     { name: currency === "CAD" ? "US dollar" : "Canadian dollar", part: parts.currency },
     { name: "Timing of trades", part: parts.timing },
+    { name: "Too early to split", part: parts.unknown },
   ];
   return (
     <div class="h-full overflow-y-auto">

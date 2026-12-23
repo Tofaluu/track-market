@@ -23,6 +23,7 @@ it("has a sector for every company in the directory", () => {
 it("counts only whole-market funds as the market", () => {
   const broad = (symbol: string, name = symbol) => isBroadFund({ symbol, name, sector: "ETF" });
   expect(["VTI", "VOO", "XEQT.TO", "XIC.TO"].filter((symbol) => !broad(symbol))).toEqual([]);
+  expect(["QQQ", "IWM", "VWO", "XEF.TO"].filter((symbol) => broad(symbol))).toEqual([]);
   expect(broad("BND", "Vanguard Total Bond Market Index Fund ETF Shares")).toBe(false);
   expect(broad("XBI", "State Street SPDR S&P Biotech ETF")).toBe(false);
 });

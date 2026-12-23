@@ -21,6 +21,25 @@ export type Exposure = {
 const LOOK_BACK = 250;
 const FEWEST_DAYS = 100;
 
+const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
+function covariance(a: number[], b: number[]) {
+  const [ma, mb] = [mean(a), mean(b)];
+  return mean(a.map((value, i) => (value - ma) * (b[i] - mb)));
+}
+
+const totalsOf = ({ days, marketMoves }: Pick<ExposedHolding, "days" | "marketMoves">) => marketMoves ?? new Map(days.map((day) => [day.date, day.total]));
+
+/** How closely a stock's daily moves followed a portfolio's over the past year, from -1 to 1. Null without enough shared days. */
+export function likeness(stock: Omit<ExposedHolding, "worth">, holdings: ExposedHolding[]): number | null {
+  const [own, ...others] = [stock, ...holdings].map(totalsOf);
+  const dates = [...own.keys()].filter((date) => others.every((days) => days.has(date))).sort().slice(-LOOK_BACK);
+  if (dates.length < FEWEST_DAYS || others.length === 0) return null;
+  const a = dates.map((date) => own.get(date)!);
+  const b = dates.map((date) => others.reduce((sum, days, i) => sum + holdings[i].worth * days.get(date)!, 0));
+  const spread = Math.sqrt(covariance(a, a) * covariance(b, b));
+  return spread === 0 ? null : covariance(a, b) / spread;
+}
+
 /** Replays the past year with today's holdings. Null when they haven't traded together for long enough. */
 export function exposureOf(holdings: ExposedHolding[]): Exposure | null {
   const invested = holdings.reduce((sum, holding) => sum + holding.worth, 0);
@@ -53,13 +72,8 @@ export function exposureOf(holdings: ExposedHolding[]): Exposure | null {
   });
 
   const total = dates.map((_, at) => [...series.values()].reduce((sum, { moves }) => sum + moves[at], 0));
-  const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
-  const shared = (a: number[], b: number[]) => {
-    const [ma, mb] = [mean(a), mean(b)];
-    return mean(a.map((value, i) => (value - ma) * (b[i] - mb)));
-  };
-  const spread = shared(total, total);
+  const spread = covariance(total, total);
   if (spread === 0) return null;
-  const sources = [...series.values()].map(({ name, kind, moves }) => ({ name, kind, share: shared(moves, total) / spread }));
+  const sources = [...series.values()].map(({ name, kind, moves }) => ({ name, kind, share: covariance(moves, total) / spread }));
   return { sources: sources.sort((a, b) => b.share - a.share), follows };
 }

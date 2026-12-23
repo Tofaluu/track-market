@@ -5,7 +5,7 @@ import { ratesBetween } from "./currency";
 import type { Trade } from "./ledger";
 import type { HoldingMoves } from "./portfolio";
 import { lookup, lotsOf } from "./portfolioMove";
-import { fetchDailyHistory } from "./services/yahooFinance";
+import { fetchDailyHistory, formatYahooSymbol } from "./services/yahooFinance";
 import type { Currency } from "./stocks";
 
 export const PICKERS = 1000;
@@ -42,6 +42,10 @@ export type PickersResult = {
   yours: number;
   /** What everyone else gained, lowest first */
   others: number[];
+  /** Whether that's every way to pick, when there are few enough to go through them all */
+  isEveryWay: boolean;
+  /** With one company there's nothing to draw: just the others like it, best first */
+  ranked: { symbol: string; gain: number }[] | null;
   /** How many different companies they picked from */
   companies: number;
   /** Your companies that weren't part of it, for want of enough others like them */
@@ -77,6 +81,16 @@ export function draw(choices: { symbol: string; gain: number }[][], people = PIC
   }).sort((a, b) => a - b);
 }
 
+/** Every way to pick a different company for each holding, or null when there are more than PICKERS. */
+export function everyWay(choices: { symbol: string; gain: number }[][]): number[] | null {
+  let ways = [{ taken: [] as string[], gain: 0 }];
+  for (const options of choices) {
+    if (ways.length * options.length > PICKERS * 2) return null;
+    ways = ways.flatMap((way) => options.filter(({ symbol }) => !way.taken.includes(symbol)).map(({ symbol, gain }) => ({ taken: [...way.taken, symbol], gain: way.gain + gain })));
+  }
+  return ways.length === 0 || ways.length > PICKERS ? null : ways.map((way) => way.gain).sort((a, b) => a - b);
+}
+
 /** A few at a time, so a big portfolio doesn't ask Yahoo for a hundred companies at once. */
 async function inTurn<T, R>(items: T[], work: (item: T) => Promise<R>, atOnce = 8): Promise<R[]> {
   const results: R[] = [];
@@ -106,6 +120,7 @@ export async function playRandomPickers(holdings: HoldingMoves[], trades: Trade[
 
   let yours = 0;
   const choices: { symbol: string; gain: number }[][] = [];
+  const symbolOf = (holding: HoldingMoves) => formatYahooSymbol(holding.stock.symbol, holding.stock.sector, holding.stock.currency);
   const leftOut = holdings.filter((holding) => holding.isCompany && !picked.includes(holding)).map((holding) => holding.stock.symbol);
   const used = new Set<string>();
   for (const holding of picked) {
@@ -114,6 +129,7 @@ export async function playRandomPickers(holdings: HoldingMoves[], trades: Trade[
     const priceOn = lookup(holding.closesInAccount);
     const gain = gainOf(own, dates, priceOn, holding.grownInAccount);
     const options = PEERS[holding.fund!].split(" ").flatMap((symbol) => {
+      if (picked.length === 1 && symbol === symbolOf(holding)) return [];
       const other = gainOf(own, dates, priceOn, prices.get(symbol)!);
       return other === null ? [] : [{ symbol, gain: other }];
     });
@@ -126,5 +142,8 @@ export async function playRandomPickers(holdings: HoldingMoves[], trades: Trade[
     choices.push(options);
     options.forEach(({ symbol }) => used.add(symbol));
   }
-  return choices.length === 0 ? null : { yours, others: draw(choices), companies: used.size, leftOut };
+  if (choices.length === 0) return null;
+  const every = everyWay(choices);
+  const ranked = choices.length === 1 ? choices[0].sort((a, b) => b.gain - a.gain) : null;
+  return { yours, others: every ?? draw(choices), isEveryWay: every !== null, ranked, companies: used.size, leftOut };
 }

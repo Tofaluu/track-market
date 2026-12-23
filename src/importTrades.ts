@@ -178,6 +178,17 @@ type Candidate = { symbol: string; priced: Currency };
 // Fidelity leaves out the mark between a symbol and its class
 const SHARE_CLASSES: Record<string, string> = { BRKA: "BRK-A", BRKB: "BRK-B", BFA: "BF-A", BFB: "BF-B", HEIA: "HEI-A", LENB: "LEN-B" };
 
+/** Companies that changed their letters, and the day they did. Yahoo keeps the whole history under the new ones. */
+const RENAMED: Record<string, [symbol: string, on: string]> = {
+  FB: ["META", "2022-06-09"], SQ: ["XYZ", "2025-01-21"], ANTM: ["ELV", "2022-06-28"], UTX: ["RTX", "2020-04-03"], PCLN: ["BKNG", "2018-02-27"],
+  FI: ["FISV", "2025-11-11"], ABC: ["COR", "2023-08-30"], NLOK: ["GEN", "2022-11-08"], WLTW: ["WTW", "2022-01-10"], COG: ["CTRA", "2021-10-04"],
+  GPS: ["GAP", "2024-08-22"], FLT: ["CPAY", "2024-03-25"],
+};
+const nowCalled = (row: ImportRow): ImportRow => {
+  const [symbol, on] = RENAMED[row.symbol] ?? [];
+  return symbol && on && row.date < on && row.currency !== "CAD" ? { ...row, symbol } : row;
+};
+
 function candidatesFor({ symbol, currency }: ImportRow): Candidate[] {
   const isMarked = /\.(TO|V|NE|CN)$/.test(symbol);
   // Yahoo writes share classes with a dash: BRK-B
@@ -203,7 +214,9 @@ export async function buildTrades(rows: ImportRow[], now = new Date()): Promise<
   const rateOn = lookup(rates);
 
   const groups = new Map<string, ImportRow[]>();
-  for (const row of rows) {
+  const named = rows.map(nowCalled);
+  const ids = new Map(named.map((row, i) => [row, i]));
+  for (const row of named) {
     const key = `${row.symbol}|${row.currency ?? ""}`;
     groups.set(key, [...(groups.get(key) ?? []), row]);
   }
@@ -225,7 +238,7 @@ export async function buildTrades(rows: ImportRow[], now = new Date()): Promise<
       await Promise.all(all.map(async ({ symbol }) => histories.set(symbol, await fetchDailyHistory(formatYahooSymbol(symbol), "10y"))));
       const listed = all.filter(({ symbol }) => histories.get(symbol)!.closes.length > 0);
       if (listed.length === 0) {
-        skipped.add(`${group[0].symbol} (not a US or Canadian stock or ETF)`);
+        skipped.add(`${group[0].symbol} (no prices: taken over, delisted, or not a US or Canadian stock)`);
         return;
       }
       // The same letters can be AT&T in New York and Telus in Toronto. The price paid says which one it was.
@@ -257,7 +270,7 @@ export async function buildTrades(rows: ImportRow[], now = new Date()): Promise<
               ? "Could also be the Canadian listing. Add a Currency column to choose."
               : undefined;
         trades.push({
-          id: `import-${rows.indexOf(row)}`,
+          id: `import-${ids.get(row)}`,
           created_at: `${close.date}T20:00:00.000Z`,
           symbol,
           trade_type: row.trade_type,

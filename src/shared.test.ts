@@ -4,7 +4,7 @@ import { explainShared, fromHash, toHash, type SharedMove } from "./shared";
 const move: SharedMove = {
   from: "2026-06-24",
   to: "2026-12-22",
-  parts: { market: -0.0065, sector: 0.0071, own: -0.0548, currency: 0, timing: 0 },
+  parts: { market: -0.0065, sector: 0.0071, own: -0.0548, currency: 0, timing: 0, unknown: 0 },
   versus: -0.0211,
   chance: 0.34,
   yardstick: "VT",

@@ -1,5 +1,5 @@
 // A portfolio's explanation small enough to live in a link: percentages only, no amounts and no stock names.
-// trackmarket.dev/#/shared/<first day>/<last day>/<market>/<sector>/<own>/<currency>/<timing>/<against the fund>/<chance>/<fund>/<CAD or USD>[/sample]
+// trackmarket.dev/#/shared/<first day>/<last day>/<market>/<sector>/<own>/<currency>/<timing>/<too early to split>/<against the fund>/<chance>/<fund>/<CAD or USD>[/sample]
 // The parts are in hundredths of a percent, and an x stands for something that wasn't worked out.
 import { formatPart, mainCause, type Said } from "./explainMove";
 import { NO_PARTS, totalOf, type MoneyParts } from "./portfolioMove";
@@ -17,7 +17,7 @@ export type SharedMove = {
   isSample: boolean;
 };
 
-const ORDER = ["market", "sector", "own", "currency", "timing"] as const;
+const ORDER = ["market", "sector", "own", "currency", "timing", "unknown"] as const;
 const packed = (value: number | null) => (value === null ? "x" : String(Math.round(value * 10_000) || 0));
 const unpacked = (text: string) => (text === "x" ? null : Number(text) / 10_000);
 
@@ -28,7 +28,7 @@ export function toHash(move: SharedMove): string {
 
 /** Null for anything but a complete link, since anyone can type one. */
 export function fromHash(hash: string): SharedMove | null {
-  const match = /^#\/shared\/(\d{4}-\d\d-\d\d)\/(\d{4}-\d\d-\d\d)((?:\/-?\d{1,7}){5})\/(x|-?\d{1,7})\/(x|\d{1,5})\/(VT|XEQT)\/(CAD|USD)(\/sample)?$/.exec(hash);
+  const match = /^#\/shared\/(\d{4}-\d\d-\d\d)\/(\d{4}-\d\d-\d\d)((?:\/-?\d{1,7}){6})\/(x|-?\d{1,7})\/(x|\d{1,5})\/(VT|XEQT)\/(CAD|USD)(\/sample)?$/.exec(hash);
   if (!match || match[1] > match[2] || [match[1], match[2]].some((date) => Number.isNaN(Date.parse(date)))) return null;
   const parts = { ...NO_PARTS };
   match[3].slice(1).split("/").forEach((part, i) => (parts[ORDER[i]] = unpacked(part)!));
@@ -47,6 +47,7 @@ export function explainShared({ parts, currency }: SharedMove, when: string): Sa
       { size: parts.own, cause: "company" as const, text: "mostly the companies themselves" },
       { size: parts.currency, cause: undefined, text: `mostly the ${currency === "CAD" ? "US" : "Canadian"} dollar` },
       { size: parts.timing, cause: undefined, text: "mostly the timing of trades" },
+      { size: parts.unknown, cause: undefined, text: "mostly from before it could be split" },
     ],
     Math.sign(total),
   );

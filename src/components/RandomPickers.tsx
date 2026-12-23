@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { formatMoney } from "../format";
 import type { PortfolioMoves } from "../portfolio";
-import { PICKERS, playRandomPickers, type PickersResult } from "../randomPickers";
+import { playRandomPickers, type PickersResult } from "../randomPickers";
 import { store } from "../state";
 import { btn, size } from "./ui";
 
@@ -59,10 +59,30 @@ function Dots({ result }: { result: PickersResult }) {
   );
 }
 
+/** One company against each of the others like it. */
+function Ranking({ name, yours, ranked }: { name: string; yours: number; ranked: { symbol: string; gain: number }[] }) {
+  const rows = [...ranked.map((row) => ({ ...row, isYours: false })), { symbol: name, gain: yours, isYours: true }].sort((a, b) => b.gain - a.gain);
+  const widest = Math.max(...rows.map((row) => Math.abs(row.gain))) || 1;
+  return (
+    <ol class="grid grid-cols-[auto_1fr_auto] items-center gap-x-4 gap-y-1.5 text-sm">
+      {rows.map(({ symbol, gain, isYours }) => (
+        <li key={symbol} class="contents">
+          <span class={isYours ? "font-semibold text-ink" : "text-ink-muted"}>{symbol}</span>
+          <span class="h-3" aria-hidden="true">
+            <span class={`block h-full min-w-px rounded-[2px] ${isYours ? "bg-company" : "bg-ink-faint"}`} style={{ width: `${(Math.abs(gain) / widest) * 100}%` }} />
+          </span>
+          <span class={`text-right tabular-nums ${gain >= 0 ? "text-up" : "text-down"}`}>{signed(gain)}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 export function RandomPickers({ moves }: { moves: PortfolioMoves }) {
   const [played, setPlayed] = useState<{ trades: PortfolioMoves["trades"]; result: PickersResult | "failed" | "loading" } | null>(null);
   const result = played?.trades === moves.trades ? played.result : null;
-  if (!moves.holdings.some((holding) => holding.isCompany)) return null;
+  const sectionRef = useRef<HTMLElement>(null);
+  const hasCompanies = moves.holdings.some((holding) => holding.isCompany);
 
   const play = async () => {
     const { trades, holdings, range } = moves;
@@ -72,23 +92,41 @@ export function RandomPickers({ moves }: { moves: PortfolioMoves }) {
     setPlayed((current) => (current?.trades === trades ? { trades, result: found ?? "failed" } : current));
   };
 
+  // The sample shows itself off; anyone's own trades wait to be asked
+  const plays = store.isSample.value && hasCompanies && result === null;
+  useEffect(() => {
+    if (!plays) return;
+    const observer = new IntersectionObserver(([entry]) => entry.isIntersecting && void play());
+    observer.observe(sectionRef.current!);
+    return () => observer.disconnect();
+  }, [plays, moves.trades]);
+  if (!hasCompanies) return null;
+
   const beaten = result && typeof result === "object" ? result.others.filter((gain) => gain < result.yours).length : 0;
   return (
-    <section aria-labelledby="pickers-heading" class="mt-8">
+    <section ref={sectionRef} aria-labelledby="pickers-heading" class="mt-8">
       <h3 id="pickers-heading" class="text-sm font-semibold text-ink">
-        You against {PICKERS.toLocaleString("en-US")} blind picks
+        {result && typeof result === "object" && result.ranked ? "Yours against others like it" : "You against blind picks"}
       </h3>
       {result && typeof result === "object" ? (
         <>
           <p class="mt-1 mb-4 max-w-prose text-sm leading-relaxed text-ink-muted" aria-live="polite">
             <strong class="font-semibold text-ink">
-              Your companies did better than {beaten.toLocaleString("en-US")} of {PICKERS.toLocaleString("en-US")}.
+              {result.ranked
+                ? `${moves.holdings.find((holding) => holding.isCompany && !result.leftOut.includes(holding.stock.symbol))!.stock.symbol} did better than ${beaten} of ${result.others.length} others like it.`
+                : `Your companies did better than ${beaten.toLocaleString("en-US")} of ${result.others.length.toLocaleString("en-US")}.`}
             </strong>{" "}
-            Each dot put the same money in the same sectors on the same days, but picked the companies at random.
+            {result.ranked
+              ? "This is what the same money would have made in each, bought and sold on the same days."
+              : `Each dot put the same money in the same sectors on the same days, but ${result.isEveryWay ? "with other companies. This is every way to pick them" : "picked the companies at random"}.`}
           </p>
-          <Dots result={result} />
+          {result.ranked ? (
+            <Ranking name={moves.holdings.find((holding) => holding.isCompany && !result.leftOut.includes(holding.stock.symbol))!.stock.symbol} yours={result.yours} ranked={result.ranked} />
+          ) : (
+            <Dots result={result} />
+          )}
           <p class="mt-2 max-w-prose text-xs leading-relaxed text-ink-subtle">
-            They pick from {result.companies} well-known companies of today, which have done better than most, so this is a tough crowd.
+            {result.ranked ? "These are" : `They pick from ${result.companies}`} well-known companies of today, which have done better than most, so this is a tough crowd.
             {result.leftOut.length > 0 && ` ${result.leftOut.join(", ")} ${result.leftOut.length === 1 ? "is" : "are"} left out, with too few others to compare with.`}
           </p>
         </>
