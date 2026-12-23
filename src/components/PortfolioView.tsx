@@ -11,6 +11,7 @@ import { Breakdown, type BreakdownRow } from "./Breakdown";
 import { Exposure } from "./Exposure";
 import { Headlines } from "./Headlines";
 import { HowItWorks } from "./HowItWorks";
+import { toHash } from "../shared";
 import { dayLabel, PortfolioChart } from "./PortfolioChart";
 import { shareCount, TradeHistory } from "./TradeHistory";
 import { btn, label, segment, segmented, size } from "./ui";
@@ -159,6 +160,26 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
   const chance = last - startIndex >= MONTH_DAYS ? chanceOf(rows.flatMap((row) => row.days)) : null;
   const chartFrom = period === "month" ? Math.max(0, startIndex) : 0;
 
+  const copyLink = async () => {
+    const share = (amount: number) => amount / before;
+    const hash = toHash({
+      from: dates[startIndex + 1],
+      to: dates[last],
+      parts: { market: share(parts.market), sector: share(parts.sector), own: share(parts.own), currency: share(parts.currency), timing: share(parts.timing) },
+      versus: versus && share(versus),
+      chance,
+      yardstick: yardstickName.replace(".TO", ""),
+      currency: store.currency.value,
+      isSample: store.isSample.value,
+    });
+    try {
+      await navigator.clipboard.writeText(`${location.origin}${location.pathname}${hash}`);
+      store.showToast("Link copied. It shows percentages only, not amounts or stocks.");
+    } catch {
+      store.showToast("The link couldn’t be copied.");
+    }
+  };
+
   return (
     <>
       {store.isSample.value && (
@@ -225,6 +246,9 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
             {chance < 0.01 ? "less than 1%" : `about ${Math.round(chance * 100)}%`} of the time.
           </p>
         )}
+        <button type="button" onClick={() => void copyLink()} class={`${btn.secondary} ${size.sm} mt-4`}>
+          Share without amounts
+        </button>
         <HowItWorks showsLuck={chance !== null} />
       </section>
 

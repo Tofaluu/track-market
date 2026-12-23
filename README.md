@@ -19,6 +19,7 @@
 - **Follows up on every trade.** What each stock did after you bought or sold it, and how much of that was the company.
 - **Works on your real trades.** Import the CSV your broker exports, in US or Canadian dollars. Stock splits are handled, and every price is checked against what the stock really traded at that day, which also tells AT&T from Telus. The file stays in your browser. Or practise with $100,000, buying today or on any past date.
 - **Links to an explanation.** Copy a link to any stretch of a chart, and it opens on the same days with the same split.
+- **Shares a portfolio without giving it away.** The link holds percentages only: no amounts, no stock names, and nothing is stored on a server.
 - **Asks one good question.** With your own free Gemini key, ask what happened over the days on screen. The prompt contains the exact split, so the answer explains only the company's own part, with links to its sources.
 
 ![NVIDIA over six months with a stretch selected and split into the US market, chip stocks and NVIDIA itself](docs/screenshot-chart.png)

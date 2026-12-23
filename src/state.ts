@@ -11,6 +11,7 @@ import { buildSampleTrades, sampleSymbols } from "./samplePortfolio";
 import { supabase } from "./services/supabase";
 import { fetchDailyCloses, fetchQuotes, searchListings, type Listing, type Quote, type StockSplit, type Timeframe } from "./services/yahooFinance";
 import { lookup } from "./portfolioMove";
+import { fromHash, type SharedMove } from "./shared";
 import { getStockExpectedCurrency, type Currency, type Stock } from "./stocks";
 import { newStock, stockFromSymbol } from "./tickerDatabase";
 
@@ -69,6 +70,8 @@ class StockStore {
   private savedGuest = read<GuestAccount>(GUEST_KEY);
 
   stocks = signal<Stock[]>(Array.isArray(this.savedStocks) ? this.savedStocks : starterSymbols(this.savedUi?.displayCurrency ?? localCurrency()).map(stockFromSymbol));
+  /** Someone else's portfolio, when a link to one was opened */
+  shared = signal<SharedMove | null>(null);
   /** Nothing selected means the portfolio is open. */
   selectedSymbol = signal<string | null>(null);
   timeframe = signal<Timeframe>("1D");
@@ -169,12 +172,15 @@ class StockStore {
 
   open(symbol: string | null) {
     this.isListOpen.value = false;
-    if (this.selectedSymbol.value === symbol) return;
+    if (this.selectedSymbol.value === symbol && !this.shared.value) return;
+    const wasShared = this.shared.value !== null;
+    this.shared.value = null;
     this.selectedSymbol.value = symbol;
-    if (symbol !== (readAddress()?.symbol ?? null)) history.pushState(null, "", symbol ? `#/${symbol}` : location.pathname + location.search);
+    if (wasShared || symbol !== (readAddress()?.symbol ?? null)) history.pushState(null, "", symbol ? `#/${symbol}` : location.pathname + location.search);
   }
 
   private async openFromAddress() {
+    this.shared.value = fromHash(location.hash);
     const address = readAddress();
     if (!address) {
       this.selectedSymbol.value = null;

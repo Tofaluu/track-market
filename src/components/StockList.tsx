@@ -63,9 +63,9 @@ function PortfolioRow() {
   return (
     <button
       type="button"
-      aria-current={store.selectedSymbol.value === null ? "page" : undefined}
+      aria-current={store.selectedSymbol.value === null && !store.shared.value ? "page" : undefined}
       onClick={() => store.open(null)}
-      class={rowClass(store.selectedSymbol.value === null)}
+      class={rowClass(store.selectedSymbol.value === null && !store.shared.value)}
     >
       <span class="flex w-full items-baseline justify-between gap-3">
         <span class="text-sm font-semibold text-ink">Portfolio</span>

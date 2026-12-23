@@ -248,3 +248,20 @@ test.describe("on a phone", () => {
     await expect(page.getByRole("region", { name: "Why it moved" })).toBeVisible();
   });
 });
+
+test("a portfolio can be shared as percentages alone", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await openApp(page);
+  await page.getByRole("button", { name: "Share without amounts" }).click();
+  await expect(page.getByText("Link copied.")).toBeVisible();
+  const link = await page.evaluate(() => navigator.clipboard.readText());
+  expect(link).toMatch(/#\/shared\//);
+  expect(link).not.toMatch(/NVDA|\$/);
+
+  await page.goto(link);
+  await expect(page.getByText("A sample portfolio")).toBeVisible();
+  await expect(page.getByText(/^(Up|Down) [\d.]+% from .* 2026, /)).toBeVisible();
+  await page.getByRole("button", { name: "See your own" }).click();
+  await expect(page.getByRole("region", { name: "Holdings" })).toBeVisible();
+  expect(page.url()).not.toContain("shared");
+});

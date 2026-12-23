@@ -3,6 +3,7 @@ import { AuthModal } from "./components/AuthModal";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { ImportDialog } from "./components/ImportDialog";
 import { focusSearch, PortfolioView } from "./components/PortfolioView";
+import { SharedView } from "./components/SharedView";
 import { StatusBar } from "./components/StatusBar";
 import { StockList } from "./components/StockList";
 import { StockView } from "./components/StockView";
@@ -38,13 +39,14 @@ export function App() {
   }, []);
 
   const stock = store.selectedStock.value;
+  const shared = store.shared.value;
   return (
     <main class="flex h-[100dvh] w-screen flex-col bg-canvas text-ink antialiased">
       <Toolbar />
       <div class="flex min-h-0 flex-1">
         <StockList />
         <section class={`min-w-0 flex-1 ${store.isListOpen.value && !stock ? "hidden md:block" : ""}`}>
-          <ErrorBoundary key={stock?.symbol ?? ""}>{stock ? <StockView stock={stock} /> : <PortfolioView />}</ErrorBoundary>
+          <ErrorBoundary key={shared ? "shared" : (stock?.symbol ?? "")}>{shared ? <SharedView move={shared} /> : stock ? <StockView stock={stock} /> : <PortfolioView />}</ErrorBoundary>
         </section>
       </div>
       <StatusBar />
