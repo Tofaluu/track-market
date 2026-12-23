@@ -87,7 +87,7 @@ test("dragging across the chart explains just that stretch", async ({ page }) =>
   await expect(why).toContainText("over the past 6 months");
 
   await drag(page, 0.3, 0.5);
-  await expect(why).toContainText(/from \w+ \d+, 2026 to \w+ \d+, 2026/);
+  await expect(why).toContainText(/from \w+\s\d+, 2026 to \w+\s\d+, 2026/);
   await expect(why.getByRole("link", { name: /Find the news/ })).toBeVisible();
   await page.getByRole("button", { name: "Back to live" }).click();
   await expect(why).toContainText("over the past 6 months");
@@ -107,7 +107,7 @@ test("switching stock with a stretch selected starts clean", async ({ page }) =>
   const why = page.getByRole("region", { name: "Why it moved" });
   await expect(why).toContainText("over the past 6 months");
   await drag(page, 0.3, 0.5);
-  await expect(why).toContainText(/from \w+ \d+, 2026 to/);
+  await expect(why).toContainText(/from \w+\s\d+, 2026 to/);
   await page.getByRole("button", { name: /^AAPL/ }).click();
   await expect(page.getByRole("heading", { name: "Apple" })).toBeVisible();
   await expect(why).toContainText("over the past 6 months, ");
@@ -282,7 +282,7 @@ test("dragging across the portfolio's chart explains that stretch", async ({ pag
   await page.mouse.down();
   await page.mouse.move(box.x + box.width * 0.6, box.y + 80, { steps: 5 });
   await page.mouse.up();
-  await expect(why).toContainText(/(Up|Down) \$[\d,.]+ \([\d.]+%\) from \w+ \d+ to \w+ \d+/);
+  await expect(why).toContainText(/(Up|Down) \$[\d,.]+ \([\d.]+%\) from \w+\s\d+ to \w+\s\d+/);
   const said = await why.getByText(/^(Up|Down) /).innerText();
   const parts = await partsIn(why);
   expect(Math.abs(Math.abs(parts.reduce((sum, part) => sum + part, 0)) - dollars(said.match(/\$[\d,.]+/)![0]))).toBeLessThan(0.6);
@@ -291,7 +291,7 @@ test("dragging across the portfolio's chart explains that stretch", async ({ pag
   await expect(why).toContainText("since Jun 23");
   await chart.focus();
   await page.keyboard.press("Shift+ArrowLeft");
-  await expect(why).toContainText(/from \w+ \d+ to Dec 22/);
+  await expect(why).toContainText(/from \w+\s\d+ to Dec\s22/);
 });
 
 test("dividends count, and trades can be saved to a file", async ({ page }) => {
