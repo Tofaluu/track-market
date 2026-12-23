@@ -112,7 +112,7 @@ export function RandomPickers({ moves, children }: { moves: PortfolioMoves; chil
 
   const beaten = result && typeof result === "object" ? result.others.filter((gain) => gain < result.yours).length : 0;
   return (
-    <section ref={sectionRef} aria-labelledby="pickers-heading" class="mt-8">
+    <section ref={sectionRef} aria-labelledby="pickers-heading" class="mt-4">
       <h3 id="pickers-heading" class="text-sm font-semibold text-ink">
         Skill or luck?
       </h3>

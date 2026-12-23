@@ -135,7 +135,7 @@ function ticksOf(result: any, isDaily: boolean, closeOn?: (day: string) => numbe
   return ticks;
 }
 
-export type Timeframe = "1D" | "5D" | "1M" | "6M" | "1Y" | "5Y";
+export type Timeframe = "1D" | "5D" | "1M" | "6M" | "1Y" | "5Y" | "All";
 
 export type ChartPoint = { timestamp: number; dateStr: string; timeStr: string; price: number };
 
@@ -158,19 +158,27 @@ const CHART_QUERIES: Record<Timeframe, string> = {
   "6M": "range=6mo&interval=1d",
   "1Y": "range=1y&interval=1d",
   "5Y": "range=5y&interval=1d",
+  All: "range=max&interval=1mo",
 };
 
 export async function fetchPriceChart(symbol: string, timeframe: Timeframe, sector?: string, currency?: string): Promise<PriceChart | null> {
   const yahooSymbol = formatYahooSymbol(symbol, sector, currency);
   const [result, daily] = await Promise.all([
     fetchChart(yahooSymbol, CHART_QUERIES[timeframe], 6000),
-    timeframe === "1D" ? [] : fetchDailyCloses(yahooSymbol, timeframe === "5Y" ? "10y" : "2y"),
+    timeframe === "1D" || timeframe === "All" ? [] : fetchDailyCloses(yahooSymbol, timeframe === "5Y" ? "10y" : "2y"),
   ]);
   if (!result) return null;
   const isIntraday = timeframe === "1D" || timeframe === "5D";
-  const hasYear = timeframe === "1Y" || timeframe === "5Y";
+  const hasYear = timeframe === "1Y" || timeframe === "5Y" || timeframe === "All";
 
-  const points = ticksOf(result, !isIntraday, isIntraday ? undefined : (day) => daily.find(({ date }) => date === day)?.close).map(({ timestamp, price }) => {
+  const { meta } = result;
+  const ticks = ticksOf(result, !isIntraday, isIntraday ? undefined : (day) => daily.find(({ date }) => date === day)?.close);
+  // For Toronto listings Yahoo gives the first day's own close here instead of the one before it
+  const firstDay = ticks[0] && tradingDay(ticks[0].timestamp, meta.exchangeTimezoneName);
+  const closeBefore = daily.filter((day) => day.date < firstDay).pop();
+  // Every change is measured from that close, so the line starts there
+  if (closeBefore && !isIntraday) ticks.unshift({ timestamp: Date.parse(`${closeBefore.date}T17:00:00Z`) / 1000, price: closeBefore.close });
+  const points = ticks.map(({ timestamp, price }) => {
     const date = new Date(timestamp * 1000);
     return {
       timestamp,
@@ -186,12 +194,9 @@ export async function fetchPriceChart(symbol: string, timeframe: Timeframe, sect
   });
   if (points.length === 0) return null;
 
-  const { meta } = result;
-  // For Toronto listings Yahoo gives the first day's own close here instead of the one before it
-  const firstDay = tradingDay(points[0].timestamp, meta.exchangeTimezoneName);
-  const closeBefore = daily.filter((day) => day.date < firstDay).pop()?.close;
   return {
-    startingClose: closeBefore ?? (meta.chartPreviousClose || points[0].price),
+    // Nothing came before the first month a stock traded, whatever Yahoo says
+    startingClose: timeframe === "All" ? points[0].price : (closeBefore?.close ?? (meta.chartPreviousClose || points[0].price)),
     currentPrice: meta.regularMarketPrice || points[points.length - 1].price,
     dayHigh: centsOr(meta.regularMarketDayHigh),
     dayLow: centsOr(meta.regularMarketDayLow),

@@ -5,9 +5,9 @@ import { benchmarksFor, isBroadFund, holdsDollars, isDollarFund, isFund } from "
 import { ratesBetween } from "./currency";
 import type { ExposedHolding } from "./exposure";
 import { companyName } from "./format";
-import { dayOfTrade, type Payment, type Trade, signedShares, depositsFor, settle, inOrder, lowestCash } from "./ledger";
+import { dayOfTrade, type Payment, type Trade, signedShares, inOrder, lowestCash } from "./ledger";
 import { loadSplit } from "./loadSplit";
-import { holdingHistory, holdingMove, lookup, sameMoneyIn, totalOf, type HoldingDay, type HoldingMove, type MoneyParts, cashMoves } from "./portfolioMove";
+import { holdingHistory, holdingMove, lookup, totalOf, type HoldingDay, type HoldingMove, type MoneyParts, cashMoves } from "./portfolioMove";
 import { fetchDailyCloses, fetchDailyHistory, formatYahooSymbol, type DailyHistory } from "./services/yahooFinance";
 import { store } from "./state";
 import { getStockExpectedCurrency, isGone, type Currency, type Stock } from "./stocks";
@@ -31,8 +31,10 @@ export type HoldingMoves = HoldingMove & {
   isBroadFund: boolean;
   isDollar: boolean;
   isCompany: boolean;
-  /** What the shares of one trade did from then until now. For a sale, what they would have done. */
+  /** What the shares of one trade did from then until now, or until the last of them were sold. For a sale, what they would have done. */
   sinceTrade: (trade: Trade) => MoneyParts;
+  /** The day everything held was sold after a purchase, if it was */
+  soldOutAfter: (trade: Trade) => string | undefined;
   /** The fund that stands in for its sector */
   fund?: string;
   hasSpinOff: boolean;
@@ -49,16 +51,12 @@ export type PortfolioMoves = {
   dates: string[];
   /** The account's value at the end of each of those days */
   values: number[];
-  /** How far each stock ended up ahead of the same money in the yardstick, since the start */
-  againstFund: { stock: Stock; gap: number }[];
   /** What the exchange rate did to the cash each day, when the account is shown in the currency it isn't kept in */
   cashMoves: number[];
   /** What was put in on each of those days, beyond the starting cash */
   deposits: number[];
   /** A share of the yardstick fund on each day, with its dividends put back in. Empty when its prices didn't arrive. */
   growth: number[];
-  /** What the account would be worth had the yardstick been bought and sold in place of every stock */
-  mirrored: number;
   /** Cash that no trade ever needed, on each day. It isn't part of the comparison: nobody chose to hold practice money. */
   idle: number[];
   yardstickName: string;
@@ -114,12 +112,6 @@ function inDollars(history: DailyHistory, usdToCad: DailyClose[]): DailyHistory 
   };
 }
 
-/** A stock that isn't owned yet, ready to be put beside the ones that are. */
-export async function exposedStock(stock: Stock): Promise<Omit<ExposedHolding, "worth">> {
-  const { closes, dividends } = await historyOf(stock, "2y");
-  const { days, sector } = await splitOf(stock, withDividends(closes, dividends), "2y", true);
-  return { company: companyName(stock.name), sector, days, marketMoves: isBroadFund(stock) ? movesOf(closes) : undefined };
-}
 const movesOf = (closes: DailyClose[]) => new Map(closes.slice(1).map((point, i) => [point.date, point.close / closes[i].close - 1]));
 
 /** What's owned now, as the exposure needs it. */
@@ -141,7 +133,7 @@ export async function refreshPortfolio() {
   const request = ++latest;
   const trades = store.trades.peek();
   if (trades.length === 0) {
-    moves.value = { trades, result: { trades, range: "2y", holdings: [], dates: [], values: [], deposits: [], againstFund: [], cashMoves: [], growth: [], mirrored: 0, idle: [], yardstickName: "" } };
+    moves.value = { trades, result: { trades, range: "2y", holdings: [], dates: [], values: [], deposits: [], cashMoves: [], growth: [], idle: [], yardstickName: "" } };
     return;
   }
   const firstTrade = trades.reduce((first, trade) => (trade.created_at < first ? trade.created_at : first), trades[0].created_at);
@@ -182,9 +174,9 @@ export async function refreshPortfolio() {
     stocks.map(async (stock, i) => {
       const quoted = isGone(stock.symbol) ? currency : getStockExpectedCurrency(stock.symbol, stock.sector, stock.currency);
       const native = holdsDollars(stock) ? "USD" : quoted;
-      const history = native === quoted ? histories[i] : inDollars(histories[i], usdToCad);
+      const prices = native === quoted ? histories[i] : inDollars(histories[i], usdToCad);
       // The database pays nothing out, so there a spin-off has to stay in the price
-      const { closes, dividends: paid } = countsDividends ? asHeld(history) : { closes: history.closes, dividends: [] };
+      const { closes, dividends: paid } = countsDividends ? asHeld(prices) : { closes: prices.closes, dividends: [] };
       const grown = withDividends(closes, paid);
       const { days, sector } = await splitOf(stock, grown, range, countsDividends);
       const rates = ratesBetween(native, currency, usdToCad);
@@ -203,9 +195,12 @@ export async function refreshPortfolio() {
       };
       const firstBought = input.trades.map(dayOfTrade).sort()[0];
       const afterTrades = new Map<string, MoneyParts>();
+      const history = holdingHistory(input);
+      const soldOutAfter = (trade: Trade) => (trade.trade_type === "BUY" ? history.find((day) => day.date >= dayOfTrade(trade) && Math.abs(day.worth) < 1e-6)?.date : undefined);
       return {
         stock,
-        history: holdingHistory(input),
+        history,
+        soldOutAfter,
         ...holdingMove(input),
         closes,
         latestPrice,
@@ -216,7 +211,7 @@ export async function refreshPortfolio() {
         isDollar: input.isDollar,
         isCompany: !isFund(stock) && !isGone(stock.symbol),
         sinceTrade: (trade: Trade) => {
-          if (!afterTrades.has(trade.id)) afterTrades.set(trade.id, holdingMove({ ...input, trades: [{ ...trade, trade_type: "BUY" }] }).between("", "9999"));
+          if (!afterTrades.has(trade.id)) afterTrades.set(trade.id, holdingMove({ ...input, trades: [{ ...trade, trade_type: "BUY" }] }).between("", soldOutAfter(trade) ?? "9999"));
           return afterTrades.get(trade.id)!;
         },
         fund: benchmarksFor(stock)?.sector?.symbol,
@@ -259,27 +254,12 @@ export async function refreshPortfolio() {
   const values = dates.map((date, i) => (value += gained.get(date)! + deposits[i] + moved[i]));
   const fundRates = ratesBetween(yardstick.currency, home, usdToCad);
   const fundRateOn = fundRates ? lookup(fundRates) : () => 1;
-  const fundAtHome = {
-    closes: fund.closes.map(({ date, close }) => ({ date, close: close * fundRateOn(date) })),
-    dividends: countsDividends ? fund.dividends.map(({ date, amount }) => ({ date, amount: amount * fundRateOn(date) })) : [],
-  };
   const lastDate = dates[dates.length - 1];
   const hasFund = fund.closes.length > 0;
-  const mirrored = hasFund ? sameMoneyIn(fundAtHome, homeTrades, [lastDate], store.homeStart.peek(), store.homeDeposits.peek(), paidAtHome)[0] * rateAt(lastDate) : 0;
   const idleAtHome = store.isFunded.peek() ? 0 : Math.max(0, lowestCash(homeTrades, store.homeStart.peek(), paidAtHome));
   const growthOn = lookup(withDividends(fund.closes, countsDividends ? fund.dividends : []));
   const growth = hasFund ? dates.map((date) => growthOn(date) * fundRateOn(date === lastDate ? "9999-12-31" : date) * rateAt(date)) : [];
-  // Each stock's own money, put in the fund on the same days instead
-  const againstFund = holdings.flatMap(({ stock, history }) => {
-    if (fund.closes.length === 0 || isBroadFund(stock)) return [];
-    const own = homeTrades.filter((trade) => trade.symbol === stock.symbol);
-    const ownPaid = history.flatMap(({ date, dividends }) => (dividends > 0 ? [{ date, amount: dividends / rateAt(date) }] : []));
-    const ownDeposits = depositsFor(own, ownPaid);
-    const { cash } = settle(own, [...ownDeposits, ...ownPaid].reduce((sum, payment) => sum + payment.amount, 0));
-    const [inFund] = sameMoneyIn(fundAtHome, own, [lastDate], 0, ownDeposits, ownPaid);
-    return [{ stock, gap: history[history.length - 1].worth + (cash - inFund) * rateAt(lastDate) }];
-  });
-  moves.value = { trades, result: { trades, range, holdings, dates, values, deposits, againstFund, cashMoves: moved, growth, mirrored, idle: dates.map((date) => idleAtHome * rateAt(date)), yardstickName: yardstick.symbol } };
+  moves.value = { trades, result: { trades, range, holdings, dates, values, deposits, cashMoves: moved, growth, idle: dates.map((date) => idleAtHome * rateAt(date)), yardstickName: yardstick.symbol } };
 }
 
 /** Recalculates after every trade and every round of quotes. */

@@ -1,18 +1,21 @@
-// The home screen: what the portfolio did, and why.
+// The home screen: whether the portfolio beat the market, which stocks did it, and why.
 import { Fragment } from "preact";
 import { signal } from "@preact/signals";
 import { explainPortfolio, formatPart } from "../explainMove";
 import { companyName, formatMoney } from "../format";
 import { dayOfTrade } from "../ledger";
 import { portfolioMoves, refreshPortfolio, type PortfolioMoves } from "../portfolio";
-import { addParts, judge, MOST_YEARS, totalOf, NO_PARTS, yearlyReturn, heldIn } from "../portfolioMove";
+import { addParts, judge, MOST_YEARS, totalOf, NO_PARTS, yearlyReturn, heldIn, gapOver } from "../portfolioMove";
 import { isGone } from "../stocks";
+import { portfolioPrompt } from "../services/gemini";
 import { formatYahooSymbol, tradingDay } from "../services/yahooFinance";
 import { store } from "../state";
 import { Breakdown, Headline, type BreakdownRow } from "./Breakdown";
 import { Exposure, hasExposure } from "./Exposure";
 import { RandomPickers } from "./RandomPickers";
+import { AskGemini, type Suggestion } from "./AskGemini";
 import { Headlines } from "./Headlines";
+import { StockGaps } from "./StockGaps";
 import { HowItWorks } from "./HowItWorks";
 import { thinned, toHash } from "../shared";
 import { dayLabel, PortfolioChart } from "./PortfolioChart";
@@ -22,11 +25,12 @@ import { btn, label, segment, segmented, size } from "./ui";
 const DETAILS = [
   { id: "holdings", name: "Holdings" },
   { id: "trades", name: "Trades" },
-  { id: "exposure", name: "What it rides on" },
+  { id: "luck", name: "Skill or luck?" },
+  { id: "exposure", name: "What moves it" },
 ] as const;
 type Period = "day" | "month" | "all";
 const PERIODS: { id: Period; name: string }[] = [
-  { id: "day", name: "Latest day" },
+  { id: "day", name: "Today" },
   { id: "month", name: "Month" },
   { id: "all", name: "Since start" },
 ];
@@ -34,6 +38,7 @@ const PERIODS: { id: Period; name: string }[] = [
 const MONTH_DAYS = 21;
 /** Kept here so it outlasts the loading screen after a trade or a change of currency */
 const chosenPeriod = signal<Period | null>(null);
+const isSplitOpen = signal(false);
 const chosenDetail = signal<(typeof DETAILS)[number]["id"]>("holdings");
 /** A stretch dragged out on the chart, from the close it starts at to the one it ends on. Takes over from the period. */
 /** `start` is the first day of the portfolio it was picked on, since it means nothing on another */
@@ -48,7 +53,7 @@ export function PortfolioView() {
 
   return (
     <div class="h-full overflow-y-auto">
-      <div class="mx-auto max-w-4xl px-4 py-6 sm:px-6">
+      <div class="mx-auto max-w-[66rem] px-4 py-5 sm:px-8 sm:py-7">
         {store.user.value && (
           <div class={`${segmented} mb-5 w-fit`} role="group" aria-label="Portfolio">
             {[false, true].map((showsLocal) => (
@@ -140,8 +145,7 @@ function monthBefore(date: string): string {
 
 function Portfolio({ moves }: { moves: PortfolioMoves }) {
   const period = chosenPeriod.value ?? "all";
-  const detail = chosenDetail.value;
-  const { dates, values, deposits, cashMoves, againstFund, growth, mirrored, idle, yardstickName, holdings } = moves;
+  const { dates, values, deposits, cashMoves, growth, idle, yardstickName, holdings } = moves;
 
   const last = dates.length - 1;
   const range = chosenRange.value?.start === dates[0] ? chosenRange.value : null;
@@ -210,7 +214,7 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
   // Two companies pulling hard against each other say more than "no single cause"
   const byOwn = rows.filter((row) => holdings.some((holding) => holding.stock === row.stock && holding.isCompany)).sort((a, b) => b.parts.own - a.parts.own);
   const [best, worst] = [byOwn[0], byOwn[byOwn.length - 1]];
-  const dollars = (amount: number) => formatMoney(Math.abs(amount)).replace(/\.\d\d$/, "");
+  const dollars = (amount: number) => (Math.abs(amount) < 1 ? formatMoney(Math.abs(amount)) : formatMoney(Math.round(Math.abs(amount))).replace(/\.00$/, ""));
   const contrast =
     best && parts.own * total > 0 && Math.abs(parts.own) >= Math.max(...[parts.market, parts.sector, parts.currency, parts.timing].map((part) => part * Math.sign(total))) && best.parts.own > Math.abs(total) * 0.3 && worst.parts.own < -Math.abs(total) * 0.3
       ? `${companyName(best.stock.name)} itself made ${dollars(best.parts.own)}, ${companyName(worst.stock.name)} itself lost ${dollars(worst.parts.own)}.`
@@ -229,11 +233,52 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
     yearly !== null && `That’s ${formatPart(yearly)} a year on the money you ${hasSpare ? "used" : "put in"}${yearlyInFund === null ? "" : `, against ${formatPart(yearlyInFund)} in ${yardstickName.replace(".TO", "")}`}.`,
     dividends >= 1 && `Includes ${formatMoney(dividends)} in dividends${spunOff ? " and spin-offs" : ""}.`,
   ].filter(Boolean);
-  // Had the fund been bought and sold in place of every stock, only the picks would differ. The rest is from not staying in.
-  const [fromPicks, fromSelling] = versus !== null && isWhole ? [values[last] - mirrored, mirrored - held[held.length - 1]] : [0, 0];
-  const didOf = (amount: number) => `${amount > 0 ? "made" : "cost"} you ${dollars(amount)}`;
-  const gaps = [...againstFund].sort((a, b) => b.gap - a.gap);
+  const fundName = yardstickName.replace(".TO", "");
+  const gaps =
+    versus === null
+      ? []
+      : rows
+          .filter((row) => !holdings.some((holding) => holding.stock === row.stock && holding.isBroadFund))
+          .map(({ stock, worth }) => {
+            const { history } = holdings.find((holding) => holding.stock === stock)!;
+            return { stock, gap: gapOver(history, dates, growth, startIndex, endIndex), isSold: worth === 0, canOpen: !isGone(stock.symbol) };
+          })
+          .sort((a, b) => b.gap - a.gap);
+  const ownsFund = rows.some((row) => holdings.some((holding) => holding.stock === row.stock && holding.isBroadFund));
+  const rest = { name: ownsFund ? (rows.some((row) => row.stock.symbol === yardstickName) ? `${fundName} and cash` : "Index funds and cash") : "Cash", gap: (versus ?? 0) - gaps.reduce((sum, { gap }) => sum + gap, 0) };
+  const isLevel = versus !== null && Math.abs(versus) < Math.max(1, (invested - idle[last]) * 0.0005);
+  const against = isWhole ? "" : ` ${when}`;
+  const [helped, hurt] = [gaps[0]?.gap >= 1 ? companyName(gaps[0].stock.name) : "", gaps[gaps.length - 1]?.gap <= -1 ? companyName(gaps[gaps.length - 1].stock.name) : ""];
+  const pulled = helped && hurt ? ` ${helped} helped most, and ${hurt} hurt most.` : helped || hurt ? ` ${helped || hurt} ${helped ? "helped" : "hurt"} most.` : "";
+  const percentMade = `${Math.abs((total / invested) * 100).toFixed(1)}%`;
+  const isNow = endIndex === last;
+  const moved = Math.abs(total) < 0.5 ? `Your account ${isNow ? "is" : "was"} flat ${when}` : `Your account ${isNow ? "is" : "went"} ${total > 0 ? "up" : "down"} ${dollars(total)} (${percentMade}) ${when}`;
+  const ends = isNow ? `, ${Math.abs(total) < 0.5 ? "at" : "to"} ${dollars(values[last])} ${store.currency.value}` : "";
   const chartFrom = period === "month" && !isRange ? Math.max(0, startIndex) : 0;
+
+  const details = DETAILS.filter(({ id }) => (id === "exposure" ? hasExposure(holdings) : id !== "luck" || holdings.some((holding) => holding.isCompany)));
+  const detail = details.some(({ id }) => id === chosenDetail.value) ? chosenDetail.value : "holdings";
+
+  const quantities = new Map(store.positions.value.map((position) => [position.symbol, position.quantity]));
+  const whole = (amount: number) => `${amount < 0 ? "−" : "+"}${dollars(amount)}`;
+  /** Everything on screen, for a question about it */
+  const portfolioFacts = [
+    `Period: ${isRange ? when : `${isWhole ? "since the first purchase on" : "from the close on"} ${isWhole ? dates[0] : startDate}`} to ${endDate}. All amounts are in ${store.currency.value}.`,
+    `Account: ${dollars(values[endIndex])}, a change of ${whole(total)} (${formatPart(total / invested)}).`,
+    ...(versus === null ? [] : [`The same money in ${fundName}, a fund of the whole world's stocks, would be ${dollars(held[held.length - 1])}, so the account is ${whole(versus)} against it.`]),
+    `The change splits into: ${shownParts.map((row) => `${row.name.toLowerCase()} ${whole(row.part)}`).join(", ")}.`,
+    ...rows.map(({ stock, parts, total, worth }) => {
+      const gap = gaps.find((found) => found.stock === stock);
+      return `${companyName(stock.name)} (${stock.symbol}): ${worth > 0 ? `${shareCount(quantities.get(stock.symbol) ?? 0)} shares worth ${dollars(worth)}, ${((worth / values[last]) * 100).toFixed(0)}% of the account` : "sold"}; changed ${whole(total)} (market ${whole(parts.market)}, sector ${whole(parts.sector)}, itself ${whole(parts.own)})${gap ? `; ${whole(gap.gap)} against the same money in ${fundName}` : ""}.`;
+    }),
+    `Cash: ${dollars(store.cash.value)}.`,
+  ].join("\n");
+  const suggest = (label: string, question: string, example: string): Suggestion => ({ label, prompt: portfolioPrompt(portfolioFacts, question), example: store.isSample.value && isWhole ? `sample-${store.currency.value}/${example}` : undefined });
+  const suggestions = [
+    suggest("What went right and wrong?", "What went right and wrong over this period, and what was behind the biggest winner and loser against the market? Find the news from those days.", "review"),
+    suggest("What am I betting on?", "What am I really betting on? Say what these holdings have in common, what would hurt most of them at once, and what they don't cover.", "bets"),
+    suggest("What’s coming up?", "Which dated events in the next two months matter most to what I own, such as earnings reports, dividends and central bank decisions? Only events with a published date.", "ahead"),
+  ];
 
   const downloadTrades = () => {
     const url = URL.createObjectURL(new Blob([store.exportTrades()], { type: "text/csv" }));
@@ -268,88 +313,107 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
 
   return (
     <>
-      {store.isSample.value && (
-        <div class="mb-6 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg border border-line bg-surface px-4 py-2.5">
-          <p class="text-sm text-ink-muted">
-            <span class="block text-lg font-semibold tracking-[-0.01em] text-ink">Was it your stock, or the whole market?</span> This sample portfolio was bought at real prices on {dayLabel(dates[0])}.
-          </p>
-          <div class="flex gap-2">
-            <button type="button" onClick={() => store.startFresh()} class={`${btn.ghost} ${size.sm}`}>
-              Start empty
-            </button>
-            <button type="button" onClick={() => (store.isImportOpen.value = true)} class={`${btn.secondary} ${size.sm}`}>
-              Import my trades
-            </button>
+      <section aria-label="Why it moved">
+        <header class="flex items-start justify-between gap-x-6 gap-y-4 max-sm:flex-col max-sm:gap-y-3">
+          <div aria-live="polite">
+            <h1 class="text-[1.625rem] leading-8 font-semibold tracking-[-0.02em] text-balance text-ink sm:text-[2rem] sm:leading-[2.375rem]">
+              {versus === null ? <Headline said={{ headline: `${moved}.` }} /> : isLevel ? `You${isNow ? "’re" : " were"} level with the market${against}.` : `You${isNow ? "’re" : " were"} ${dollars(versus)} ${versus > 0 ? "ahead of" : "behind"} the market${against}.`}
+            </h1>
+            <p class="mt-1.5 text-[0.9375rem] leading-6 text-ink-muted sm:text-base">
+              {versus === null ? `The market’s own prices didn’t arrive, so there’s nothing to compare with.` : `${moved}${ends}.${pulled}`}
+            </p>
           </div>
-        </div>
-      )}
-
-      <header class="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h2 class={label}>{store.isSample.value ? "Sample portfolio" : "Your portfolio"}</h2>
-          <div class="mt-0.5 text-lg font-semibold tabular-nums text-ink">{formatMoney(values[last])}</div>
-        </div>
-        <div class="flex flex-wrap gap-2">
-          <div class={segmented} role="group" aria-label="Period">
-            {PERIODS.map(({ id, name }) => (
-              <button key={id} type="button" aria-pressed={!isRange && period === id} onClick={() => ((chosenRange.value = null), (chosenPeriod.value = id))} class={`${segment(!isRange && period === id)} h-7`}>
-                {name}
+          {store.isSample.value && (
+            <div class="flex shrink-0 items-center gap-x-3 gap-y-1 max-sm:w-full max-sm:justify-between sm:flex-col sm:items-end">
+              <button type="button" onClick={() => (store.isImportOpen.value = true)} class={`${btn.primary} h-9 px-3.5 text-sm max-sm:h-11`}>
+                Import my trades
               </button>
-            ))}
-          </div>
-          <div class={segmented} role="group" aria-label="Currency">
-            {(["CAD", "USD"] as const).map((currency) => (
-              <button
-                key={currency}
-                type="button"
-                aria-pressed={store.displayCurrency.value === currency}
-                onClick={() => (store.displayCurrency.value = currency)}
-                class={`${segment(store.displayCurrency.value === currency)} h-7`}
-              >
-                {currency}
-              </button>
-            ))}
-          </div>
-        </div>
-      </header>
-
-      <section aria-label="Why it moved" class="mt-5">
-        <p class="max-w-[26ch] text-3xl leading-tight font-semibold tracking-[-0.02em] text-balance text-ink sm:max-w-[32ch] sm:text-4xl sm:leading-[1.18]" aria-live="polite">
-          <Headline said={explainPortfolio(parts, invested, when, formatMoney, `the ${otherCurrency}`, contrast)} />
-        </p>
-        {versus !== null && Math.abs(versus) >= 1 && (
-          <p class="mt-3 text-sm text-ink-muted">
-            {Math.abs(versus) < (invested - idle[last]) * 0.001 ? "Level with" : `${formatMoney(Math.abs(versus))} ${versus > 0 ? "better" : "worse"} than`} the same money left in {yardstickName.replace(".TO", "")}, one fund that holds the whole world’s stocks.
-            {Math.abs(fromSelling) >= (invested - idle[last]) * 0.01 && ` Your picks ${didOf(fromPicks)} against it. Selling and holding cash ${didOf(fromSelling)}.`}
-            {isWhole && !contrast && gaps.length > 1 && gaps[0].gap >= 1 && gaps[gaps.length - 1].gap <= -1 && ` ${companyName(gaps[0].stock.name)} beat it by ${dollars(gaps[0].gap)}, and ${companyName(gaps[gaps.length - 1].stock.name)} fell ${dollars(gaps[gaps.length - 1].gap)} behind it.`}
-          </p>
-        )}
-        <div class="mt-5">
-          <Breakdown rows={shownParts} total={totalOf(parts)} format={signed} />
-        </div>
-        {facts.length > 0 && <p class="mt-4 text-sm text-ink-muted">{facts.join(" ")}</p>}
-        {dates.length > 2 && (
-          <div class="mt-6">
+              <p class="text-xs text-ink-subtle">
+                This is a sample.{" "}
+                <button type="button" onClick={() => store.startFresh()} class="underline decoration-ink-faint underline-offset-[3px] hover:text-ink">
+                  Start empty
+                </button>
+              </p>
+            </div>
+          )}
+        </header>
+        {dates.length > 1 && (
+          <div class="mt-5">
             <PortfolioChart
               dates={dates.slice(chartFrom)}
               values={values.slice(chartFrom)}
               yardstick={growth.length === 0 ? [] : chartFrom > 0 ? [before, ...held] : heldFrom(start, -1, last)}
-              yardstickName={yardstickName}
               deposits={deposits.slice(chartFrom)}
-              money={formatMoney}
+              money={dollars}
               range={isRange ? { from: rangeFrom - chartFrom, to: rangeTo - chartFrom } : null}
               onRange={(picked) => (chosenRange.value = picked && { from: dates[picked.from + chartFrom], to: dates[picked.to + chartFrom], start: dates[0] })}
-            />
+              onShare={() => void copyLink()}
+            >
+              <div class={`${segmented} max-sm:min-w-0 max-sm:flex-1`} role="group" aria-label="Period">
+                {PERIODS.map(({ id, name }) => (
+                  <button key={id} type="button" aria-pressed={!isRange && period === id} onClick={() => ((chosenRange.value = null), (chosenPeriod.value = id))} class={`${segment(!isRange && period === id)} h-7 whitespace-nowrap max-sm:h-9 max-sm:flex-1 max-sm:px-1.5`}>
+                    {id === "day" && !isToday ? "Latest day" : id === "all" ? `Since ${dayLabel(dates[0])}` : name}
+                  </button>
+                ))}
+              </div>
+              <div class={segmented} role="group" aria-label="Currency">
+                {(["CAD", "USD"] as const).map((currency) => (
+                  <button
+                    key={currency}
+                    type="button"
+                    aria-pressed={store.displayCurrency.value === currency}
+                    onClick={() => (store.displayCurrency.value = currency)}
+                    class={`${segment(store.displayCurrency.value === currency)} h-7 max-sm:h-9`}
+                  >
+                    {currency}
+                  </button>
+                ))}
+              </div>
+            </PortfolioChart>
           </div>
         )}
-        {isRange && endIndex - startIndex >= MONTH_DAYS && (
-          <p class="mt-5 text-sm text-ink-muted">Skill or luck is only judged since the start. Any record has a lucky stretch in it.</p>
+        {gaps.some(({ gap }) => Math.abs(gap) >= 1) && (
+          <div class="mt-6">
+            <div class="flex flex-wrap items-baseline justify-between gap-x-4">
+              <h2 class="text-sm font-semibold text-ink">Which stocks did it</h2>
+              <p class="text-xs text-ink-subtle">The market here is {fundName}, a fund of the whole world’s stocks</p>
+            </div>
+            <StockGaps gaps={gaps} rest={rest} money={dollars} onOpen={(symbol) => store.open(symbol)} />
+          </div>
         )}
-        <button type="button" onClick={() => void copyLink()} class={`${btn.secondary} ${size.sm} mt-4`}>
-          Share without amounts
-        </button>
-        <HowItWorks showsLuck={verdict !== null} />
+        <details class="group border-b border-line text-sm" open={isSplitOpen.value} onToggle={(event) => (isSplitOpen.value = event.currentTarget.open)}>
+          <summary class="flex h-11 list-none items-center gap-2 text-ink-muted hover:text-ink [&::-webkit-details-marker]:hidden">
+            <svg class="h-3 w-3 transition-transform duration-150 group-open:rotate-90" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="m4 2 4 4-4 4" />
+            </svg>
+            Was it the market, the sector or the company?
+          </summary>
+          <div class="pb-5">
+            <p class="mb-4 max-w-prose text-base font-semibold text-ink">
+              <Headline said={explainPortfolio(parts, invested, when, formatMoney, `the ${otherCurrency}`, contrast)} />
+            </p>
+            <Breakdown rows={shownParts} total={totalOf(parts)} format={signed} />
+            {facts.length > 0 && <p class="mt-4 max-w-prose text-ink-muted">{facts.join(" ")}</p>}
+            <HowItWorks showsLuck={verdict !== null} />
+          </div>
+        </details>
       </section>
+
+      {store.missing.value.length > 0 && (
+        <p class="mt-4 max-w-prose text-sm leading-relaxed text-ink-muted">
+          {store.missing.value.join(", ")} {store.missing.value.length === 1 ? "isn’t" : "aren’t"} fully counted. Some of their trades had no price or no matching purchase to go by, so your real record could be better or worse.
+        </p>
+      )}
+
+      <AskGemini
+        title="Ask about your portfolio"
+        scope={`portfolio/${store.isSample.value ? "sample" : dates[0]}/${store.trades.value.length}/${startIndex}/${endDate}/${store.currency.value}`}
+        placeholder={hurt ? `Why am I behind on ${hurt}?` : "What do my stocks have in common?"}
+        suggestions={suggestions}
+        promptFor={(question) => portfolioPrompt(portfolioFacts, question)}
+      >
+        Sends the figures on this page to Google.
+      </AskGemini>
 
       {unusual.length > 0 && (
         <section aria-labelledby="unusual-heading" class="mt-8">
@@ -374,47 +438,44 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
         </section>
       )}
 
-      <RandomPickers moves={moves}>
-        {isHindsight && (
-          <p class="mt-1 max-w-prose text-sm leading-relaxed text-ink-muted">
-            <strong class="font-semibold text-ink">Can’t say: some of these were picked in hindsight.</strong> You entered trades more than a week after their dates, when you could see how they turned out. Only trades made at the time, or imported from a broker, can be judged.
-          </p>
-        )}
-        {verdict !== null && Math.abs(parts.own) >= 1 && (
-          <p class="mt-1 max-w-prose text-sm leading-relaxed text-ink-muted">
-            <strong class="font-semibold text-ink">
-              {!agrees
-                ? "Too close to luck to tell."
-                : isClear
-                  ? "Hard to put down to luck."
-                  : verdict.chance < 0.05
-                    ? "Unusual, but not proven."
-                    : parts.own < 0
-                      ? "Could just be bad luck."
-                      : "Could just be good luck."}
-            </strong>{" "}
-            Without their markets and sectors, the companies you picked {parts.own > 0 ? "added" : "cost you"} {formatMoney(Math.abs(parts.own))}.{" "}
-            {agrees
-              ? `Chance alone would move them that far ${verdict.chance < 0.01 ? "less than 1%" : `about ${Math.round(verdict.chance * 100)}%`} of the time.`
-              : `Yet on an average day they did slightly ${verdict.isAhead ? "better" : "worse"} than their sectors. A few big swings made the difference.`}
-            {agrees && !isClear && verdict.chance < 0.05 && " Anyone who keeps checking sees a number that small sooner or later."}
-            {agrees && !isClear && ownsCompanies && verdict.chance < 0.2 && ` At this pace it would take ${verdict.yearsToTell === null ? `more than ${MOST_YEARS} years` : `about another ${yearsLabel(verdict.yearsToTell)}`} to tell.`}
-          </p>
-        )}
-        {store.missing.value.length > 0 && (
-          <p class="mt-3 max-w-prose text-sm leading-relaxed text-ink-muted">
-            {store.missing.value.join(", ")} {store.missing.value.length === 1 ? "isn’t" : "aren’t"} fully counted. Some of their trades had no price or no matching purchase to go by, so your real record could be better or worse.
-          </p>
-        )}
-      </RandomPickers>
       <div class={`${segmented} mt-10 w-fit max-sm:w-full`} role="group" aria-label="Details">
-        {DETAILS.filter(({ id }) => id !== "exposure" || hasExposure(holdings)).map(({ id, name }) => (
-          <button key={id} type="button" aria-pressed={detail === id} onClick={() => (chosenDetail.value = id)} class={`${segment(detail === id)} h-7 max-sm:flex-1`}>
+        {details.map(({ id, name }) => (
+          <button key={id} type="button" aria-pressed={detail === id} onClick={() => (chosenDetail.value = id)} class={`${segment(detail === id)} h-7 whitespace-nowrap max-sm:h-9 max-sm:flex-1 max-sm:px-1.5`}>
             {name}
           </button>
         ))}
       </div>
       {detail === "holdings" && <Holdings rows={rows} cashPart={cashPart} accountValue={values[last]} otherCurrency={otherCurrency} />}
+      {detail === "luck" && (
+        <RandomPickers moves={moves}>
+          {isHindsight && (
+            <p class="mt-1 max-w-prose text-sm leading-relaxed text-ink-muted">
+              <strong class="font-semibold text-ink">Can’t say: some of these were picked in hindsight.</strong> You entered trades more than a week after their dates, when you could see how they turned out. Only trades made at the time, or imported from a broker, can be judged.
+            </p>
+          )}
+          {verdict !== null && Math.abs(parts.own) >= 1 && (
+            <p class="mt-1 max-w-prose text-sm leading-relaxed text-ink-muted">
+              <strong class="font-semibold text-ink">
+                {!agrees
+                  ? "Too close to luck to tell."
+                  : isClear
+                    ? "Hard to put down to luck."
+                    : verdict.chance < 0.05
+                      ? "Unusual, but not proven."
+                      : parts.own < 0
+                        ? "Could just be bad luck."
+                        : "Could just be good luck."}
+              </strong>{" "}
+              Without their markets and sectors, the companies you picked {parts.own > 0 ? "added" : "cost you"} {formatMoney(Math.abs(parts.own))}.{" "}
+              {agrees
+                ? `Chance alone would move them that far ${verdict.chance < 0.01 ? "less than 1%" : `about ${Math.round(verdict.chance * 100)}%`} of the time.`
+                : `Yet on an average day they did slightly ${verdict.isAhead ? "better" : "worse"} than their sectors. A few big swings made the difference.`}
+              {agrees && !isClear && verdict.chance < 0.05 && " Anyone who keeps checking sees a number that small sooner or later."}
+              {agrees && !isClear && ownsCompanies && verdict.chance < 0.2 && ` At this pace it would take ${verdict.yearsToTell === null ? `more than ${MOST_YEARS} years` : `about another ${yearsLabel(verdict.yearsToTell)}`} to tell.`}
+            </p>
+          )}
+        </RandomPickers>
+      )}
       {detail === "exposure" && <Exposure holdings={holdings} />}
       {detail === "trades" && <TradeHistory holdings={holdings} />}
       {!store.inAccount.value && !store.isSample.value && (

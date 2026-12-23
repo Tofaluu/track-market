@@ -1,8 +1,7 @@
 // Shows how much of a move was the whole market, how much the sector, and how much the company itself.
-import type { ComponentChildren } from "preact";
 import { addUp, factorsOf, type DaySplit } from "../attribution";
 import type { Benchmarks } from "../benchmarks";
-import { describeFollowing, explainMove, formatPart } from "../explainMove";
+import { describeFollowing, explainMove, formatPart, POOR_FIT } from "../explainMove";
 import { Breakdown, Headline } from "./Breakdown";
 import { HowItWorks } from "./HowItWorks";
 
@@ -18,14 +17,13 @@ type Move = {
   /** How much of its daily movement the market and sector explain, from 0 to 1 */
   fit?: number | null;
 };
-const POOR_FIT = 0.2;
 
-function read({ days, company, benchmarks, when }: Move) {
+function read({ days, company, benchmarks, when, fit }: Move) {
   const split = addUp(days);
   // Added up over years, one part can come to −293%. Multiplied, each one stays a change that could happen.
   const factors = days.length > LONG ? factorsOf(days) : null;
   const sizes = factors ? { market: Math.log(factors.market), sector: Math.log(factors.sector), own: Math.log(factors.own) } : split;
-  return { split, factors, sizes, ...explainMove(split, company, benchmarks, when, sizes, days) };
+  return { split, factors, sizes, ...explainMove(split, company, benchmarks, when, sizes, days, fit) };
 }
 
 type HeadlineProps = {
@@ -66,7 +64,7 @@ export function MoveHeadline({ move, dividends = 0, newsLink, onCopyLink }: Head
   );
 }
 
-export function MoveParts({ move, children }: { move: Move; children?: ComponentChildren }) {
+export function MoveParts({ move }: { move: Move }) {
   const { split, factors, sizes } = read(move);
   const { days, company, benchmarks } = move;
   const { sector } = benchmarks;
@@ -75,7 +73,7 @@ export function MoveParts({ move, children }: { move: Move; children?: Component
   const isBeforeFund = sector?.since !== undefined && days[0].date < sector.since;
 
   return (
-    <div class="mt-5 shrink-0">
+    <div class="shrink-0">
       <div>
         <Breakdown
           total={split.total}
@@ -92,7 +90,6 @@ export function MoveParts({ move, children }: { move: Move; children?: Component
         {isBeforeFund && (sector.before ? ` Before ${sector.symbol} existed, with ${sector.before}.` : ` ${sector.symbol} is newer than that, so what the sector did before it counts as ${company} itself.`)}
         {factors && ` Over this long, the parts multiply: ${times(factors.market)}${sector ? ` × ${times(factors.sector)}` : ""} × ${times(factors.own)} = ${times(1 + split.total)}.`}
       </p>
-      {children}
       <HowItWorks />
     </div>
   );

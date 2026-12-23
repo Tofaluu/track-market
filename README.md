@@ -3,11 +3,11 @@
 [![Deploy](https://github.com/Tofaluu/track-market/actions/workflows/deploy.yml/badge.svg)](https://github.com/Tofaluu/track-market/actions/workflows/deploy.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**Was it your stock, or the whole market?** TrackMarket splits every gain and loss into the part the market explains, the part the sector explains, and the part that was the company itself.
+**Are your stocks beating the market, and which ones did it?** TrackMarket races your portfolio against the same money in one world index fund, then splits every gain and loss into the market, the sector and the company itself.
 
 **[Try it →](https://trackmarket.dev)** It opens on a sample portfolio with live prices. No account needed.
 
-![A portfolio's change for the day, split into the market, sectors, the companies themselves and the US dollar](docs/screenshot-portfolio.png)
+![A sample portfolio racing the same money in a world index fund, with how far each stock put it ahead or behind](docs/screenshot-portfolio.png)
 
 ## The bug that shaped it
 
@@ -15,20 +15,18 @@ NVIDIA went up about 21-fold between 2018 and 2026, far ahead of other chip stoc
 
 ## What it does
 
-- **Explains your portfolio.** Each day, month or since you started: how much was the market, your sectors, your companies, and the US dollar. The parts add up to the change in your account, to the cent, dividends included. Drag across the chart to explain any stretch of it. A dashed line shows the same money left in one world index fund.
+- **Says if you're ahead of the market.** The headline is the gap to the same money in one world index fund, and the bars under it show which stocks made that gap. They add up to it, for today, a month, the whole record, or any stretch you drag across.
+- **Explains why.** How much was the market, your sectors, your companies, and the US dollar. The parts add up to the change in your account, to the cent, dividends included.
 - **Explains any stretch of a chart.** Drag across a drop and see what caused it. The blue line is the market and sector alone, the shaded gap is what the company did itself, and circles mark its unusual days.
 - **Points to the news only when there is some to find.** When a company moves far more than it usually does on its own, its recent headlines appear beside it.
 - **Tells skill from luck.** Your picks added $2,000 beyond their markets and sectors. Chance alone would do that 76% of the time, and it says so, along with how many more years it would take to tell. It holds up even if you check every day.
-- **Says what your decisions cost.** The gap to one world index fund, split into what your picks did and what selling and holding cash did.
 - **Puts you among 1,000 people who picked blindly.** Each one put the same money in the same sectors on the same days, but drew the companies at random. One dot each, and a line where you landed.
-- **Warns you before you double up.** Before you buy, it says how much the stock moves with what you already own, and what it would do to your biggest bet.
 - **Shows what you're really betting on.** Six stocks can still be one bet. It works out how much of your daily swings come from the market, each sector and each company, and what a 10% market drop would usually do to you.
-- **Says what it would take.** Before you buy, it shows how far that company would have to beat its sector in a year before luck stopped being a fair explanation. Trades entered long after the fact are never judged.
 - **Follows up on every trade.** What each stock did after you bought or sold it, and how much of that was the company. Write down why you're buying, and it tells you later whether the company proved you right or the market just carried it.
 - **Works on your real trades.** Import the CSV your broker exports, in US or Canadian dollars. Splits, spin-offs and dividends are handled, and every price is checked against what the stock really traded at that day, which also tells AT&T from Telus. Money goes in on the days your trades needed it. Files from several brokers can be added together. The file stays in your browser. Or practise with $100,000, buying today or on any past date.
 - **Links to an explanation.** Copy a link to any stretch of a chart, and it opens on the same days with the same split.
 - **Shares a portfolio without giving it away.** The link holds percentages only: no amounts, no stock names, and nothing is stored on a server.
-- **Asks one good question.** With your own free Gemini key, ask what happened over the days on screen. The prompt contains the exact split, so the answer explains only the company's own part, with links to its sources.
+- **Answers questions with the exact numbers.** Ask about your portfolio or any stock. Gemini gets the figures already worked out, searches the web for what happened, and links its sources. It's told never to recalculate them, give advice or predict a price. It runs on your own free key; without one, saved answers show what it's like.
 
 ![NVIDIA over six months with a stretch selected and split into the US market, chip stocks and NVIDIA itself](docs/screenshot-chart.png)
 
@@ -59,7 +57,8 @@ flowchart LR
     Split --> Move
     Split --> Chart["Stock chart"]
     Move --> Portfolio["Portfolio screen"]
-    Split -- "the exact split" --> Gemini["Gemini + Google Search"]
+    Move -- "the exact figures" --> Gemini["Gemini + Google Search"]
+    Split -- "the exact split" --> Gemini
 ```
 
 - **The split is arithmetic, not AI.** [`attribution.ts`](src/attribution.ts) fits the stock to its market, then what's left to its sector's own movement. [`portfolioMove.ts`](src/portfolioMove.ts) turns that into dollars, adding exchange rates and trades made partway through a day. Both are pure functions, tested on made-up stocks whose true parts are known.

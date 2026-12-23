@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { buildPrompt, withCitations } from "./gemini";
+import { movePrompt, withCitations } from "./gemini";
 
 const page = (title: string) => ({ web: { title, uri: `https://example.com/${title}` } });
 
@@ -28,7 +28,7 @@ it("leaves an answer without sources as it is", () => {
 });
 
 it("asks only about the company's own part of the move", () => {
-  const prompt = buildPrompt(
+  const prompt = movePrompt(
     {
       symbol: "NVDA",
       name: "NVIDIA",
@@ -37,7 +37,6 @@ it("asks only about the company's own part of the move", () => {
       to: "2026-12-22",
       benchmarks: { market: { symbol: "SPY", name: "The US market" }, sector: { symbol: "SMH", name: "Chip stocks" } },
     },
-    "Tuesday",
   );
   expect(prompt).toContain("chip stocks explain −1.0%");
   expect(prompt).toContain("the company itself −3.0%");

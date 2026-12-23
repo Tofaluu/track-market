@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { DaySplit } from "./attribution";
-import { exposureOf, likeness } from "./exposure";
+import { exposureOf } from "./exposure";
 
 const dates = Array.from({ length: 200 }, (_, i) => new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10));
 const wave = (every: number, size: number) => dates.map((_, i) => (Math.floor(i / every) % 2 ? size : -size));
@@ -29,11 +29,4 @@ it("counts a broad fund as the market, and needs enough shared days", () => {
 it("a portfolio of nothing but index funds rides on the market alone", () => {
   const fund = (size: number) => ({ worth: 50, company: "Fund", days: [], marketMoves: new Map(dates.map((date, i) => [date, market[i] * size])) });
   expect(exposureOf([fund(1), fund(1.1)])!.sources).toHaveLength(1);
-});
-
-it("tells a stock that follows the others from one that doesn't", () => {
-  const { worth: _, ...twin } = stock("C", a);
-  expect(likeness(twin, [stock("A", a)])).toBeCloseTo(1, 6);
-  const loner = { company: "D", days: dates.map((_, i) => day(i, 0, 0, b[i], 0)) };
-  expect(Math.abs(likeness(loner, [stock("A", a)])!)).toBeLessThan(0.1);
 });

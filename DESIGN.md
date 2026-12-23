@@ -1,6 +1,6 @@
 ---
 name: TrackMarket
-description: Splits every stock and portfolio move into the market, the sector and the company itself
+description: Shows whether a portfolio beat the market, which stocks did it, and why
 colors:
   canvas: "#0b0d10"
   surface: "#12151a"
@@ -41,9 +41,8 @@ typography:
     lineHeight: 1.5
   label:
     fontFamily: "IBM Plex Sans, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "0.6875rem"
-    fontWeight: 500
-    letterSpacing: "0.06em"
+    fontSize: "0.75rem"
+    fontWeight: 400
 rounded:
   sm: "4px"
   md: "6px"
@@ -104,7 +103,7 @@ components:
 
 TrackMarket is a tool people sit inside while markets move, so the interface behaves like a well-run trading desk: dense, quiet and precise. Data is the hero. The chrome is a set of cool, near-black neutrals that recede until a number changes, and colour is spent only where it carries meaning.
 
-Density is a feature. Rows are tight, labels are small and uppercase, and numerals are tabular so columns of prices line up. Hierarchy comes from weight, size and space rather than from colour or decoration: no gradients, glows, coloured side stripes or icon tiles.
+Density is a feature. Rows are tight, labels are small and quiet, and numerals are tabular so columns of prices line up. Hierarchy comes from weight, size and space rather than from colour or decoration: no gradients, glows, coloured side stripes or icon tiles.
 
 The look is dark by design, from the use scene: watching a screen for hours, often next to other trading tools.
 
@@ -131,7 +130,7 @@ A cool, near-black neutral ramp carries the whole interface. Two hues mark direc
 
 ### Neutral
 - **Canvas** (#0b0d10): the app background and input fields.
-- **Surface** (#12151a): toolbar, footer and dialogs.
+- **Surface** (#12151a): dialogs.
 - **Raised** (#1a1e24) and **Raised Hover** (#242932): secondary buttons, hovered rows, and the selected row.
 - **Line** (#22262d) and **Line Strong** (#323840): hairline dividers, then borders on controls and dialogs.
 - **Ink Soft** (#cbcfd6), **Ink Muted** (#a5abb4), **Ink Subtle** (#8d939d): secondary text, descending. All three pass 4.5:1 on Canvas and Surface.
@@ -151,19 +150,19 @@ A cool, near-black neutral ramp carries the whole interface. Two hues mark direc
 **Character:** Plex has a quietly technical, engineered feel that suits a terminal without resorting to monospace, and its tabular figures keep prices aligned.
 
 ### Hierarchy
-- **Statement** (600, 2.25rem/1.18, 1.875rem on phones, tracking -0.02em): the one sentence that explains the portfolio, and the largest thing on the screen. Its cause is underlined 3px in that cause's colour. On a stock page it is 1.5rem.
+- **Statement** (600, 2rem/1.19, 1.625rem on phones, tracking -0.02em): the one sentence that says how the portfolio did against the market, and the largest thing on the screen. On a stock page it is 1.5rem, and the cause it names is underlined 3px in that cause's colour.
 - **Display** (600, 1.875rem, tracking -0.02em, tabular): the live price in the stock header.
 - **Headline** (600, 1.25rem, tracking -0.01em): the company name and empty-state headings.
 - **Title** (600, 0.875rem): symbols in rows, section headings.
 - **Body** (400, 0.875rem, line-height 1.5): descriptions and help text; AI answers at 0.875rem/1.65 with a 72ch measure.
-- **Label** (500, 0.6875rem, tracking 0.06em, uppercase): stat names and section labels. 11px is the floor; nothing renders smaller.
+- **Label** (400, 0.75rem, Ink Subtle, sentence case): stat names, table headers and list groups. 11px is the floor; nothing renders smaller.
 
 ### Named Rules
 **The Tabular Rule.** Every number that can change (prices, changes, volumes, totals, times) is set with `tabular-nums`.
 
 ## Layout
 
-A fixed app frame: a 56px toolbar, a 300px rail on the left (portfolio, search, watchlist), the main pane filling the rest, and a 32px footer. Below the `md` breakpoint the portfolio, the list and a stock are separate screens. The portfolio keeps to a 56rem column so the sentence, the bars and the table read as one page. Spacing follows a 4px rhythm; groups sit 8–12px apart and sections 24–32px apart.
+A fixed app frame: a 288px rail on the left (brand, search, portfolio, what's owned, what's watched, market status) and the main pane filling the rest. Below the `md` breakpoint a 56px bar replaces the rail, and the portfolio, the list and a stock are separate screens. The portfolio keeps to a 66rem column and answers in order: the result, the race, which stocks did it, why, then questions and details. A stock page goes price, chart, stats, why it moved, questions. Spacing follows a 4px rhythm; groups sit 8–12px apart and sections 24–32px apart.
 
 ## Elevation & Depth
 
@@ -207,6 +206,15 @@ Gently rounded and consistent: 4px for small marks (keys, skeleton bars), 6px fo
 
 ### Breakdown (signature)
 - **Style:** one bar per part, drawn end to end so the last one ends on the total, with a hairline at zero. Each bar has its cause's colour; exchange rates and timing are Ink Faint. Direction shows in the bar's side and the amount's sign, and only the amount is green or red. A sentence above always says the same thing in words.
+
+### Race chart (signature)
+- **Style:** the portfolio is a 2px Ink line, the same money in the market a dashed Ink Muted one. The space between them is Advance Green at 20% while ahead and Decline Red at 25% while behind, split exactly where the lines cross. Round-number gridlines, no frame.
+
+### Stock gaps
+- **Style:** one row per stock, a 14px bar left or right of a shared centre line labelled Behind and Ahead, and the signed amount in Ink. The last, muted row is the fund and cash, so the rows add up to the headline.
+
+### Questions
+- **Style:** one input, one Ask button, and a row of small secondary buttons for ready-made questions. The answer sits below at reading width with numbered sources, and always says whether it is live or saved.
 
 ### Price chart
 - **Style:** a hand-built SVG in an 8px Line frame. The line is 1.75px in Advance Green or Decline Red, over a 16%-to-transparent fill of the same hue. Where the move is split, a dashed Market Blue line shows the market and sector alone, and the gap up to the price is filled with 12% Company White: that gap is the company's own doing. Gridlines are Line hairlines, and the previous close is a dashed Ink Faint line. The hover marker is a Canvas dot ringed in the direction colour, and the pinned point is a solid Desk White dot. Arrow keys scrub and Enter pins.

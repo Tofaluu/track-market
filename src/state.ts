@@ -129,7 +129,7 @@ class StockStore {
     const rates = ratesBetween(this.home.value, this.currency.value, this.rates.value);
     return rates ? lookup(rates) : () => 1;
   });
-  startingCash = computed(() => this.homeStart.value * this.rateOn.value(this.trades.value.length > 0 ? dayOfTrade(this.trades.value[0]) : "9999-12-31"));
+  startingCash = computed(() => this.homeStart.value * this.rateOn.value(this.trades.value.length > 0 ? dayOfTrade(inOrder(this.trades.value)[0]) : "9999-12-31"));
   isFunded = computed(() => this.startedWith.value.isFunded === true);
   /** Worked out with the rest of the portfolio, so they only count for the trades they were worked out from */
   dividends = signal<{ trades: Trade[]; paidAtHome: Payment[] }>({ trades: [], paidAtHome: [] });

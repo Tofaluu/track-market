@@ -14,6 +14,12 @@ import { btn, size } from "./ui";
 const FIRST_SHOWN = 8;
 /** Under this much of what was paid, the company's own part says nothing about the reason for buying it */
 const TELLING = 0.03;
+/** Nor when the company usually wanders this far on its own in as many days */
+const isTelling = (own: number, trade: Trade, { days, soldOutAfter }: HoldingMoves) => {
+  const until = soldOutAfter(trade) ?? "9999";
+  const usual = Math.sqrt(days.reduce((sum, day) => (day.date > dayOfTrade(trade) && day.date <= until ? sum + day.usual ** 2 : sum), 0));
+  return Math.abs(own) >= Math.max(TELLING, usual) * trade.price * trade.quantity;
+};
 export const shareCount = (shares: number) => shares.toLocaleString("en-US", { maximumFractionDigits: 4 });
 
 /** What a share from a trade is worth now, with the dividends it has paid since. */
@@ -40,7 +46,7 @@ export function TradeHistory({ holdings }: { holdings: PortfolioMoves["holdings"
   const answers = trades.flatMap((trade) => {
     const holding = trade.reason && !trade.isHindsight && !isGone(trade.symbol) ? bySymbol.get(trade.symbol) : undefined;
     const next = holding && since(trade, holding);
-    return next ? [Math.abs(next.own) < TELLING * trade.price * trade.quantity ? 0 : Math.sign(next.own)] : [];
+    return next ? [isTelling(next.own, trade, holding!) ? Math.sign(next.own) : 0] : [];
   });
   const [right, wrong] = [1, -1].map((answer) => answers.filter((found) => found === answer).length);
   const tint = (part: number) => (part >= 0 ? "text-up" : "text-down");
@@ -69,6 +75,7 @@ export function TradeHistory({ holdings }: { holdings: PortfolioMoves["holdings"
         {trades.slice(0, showsAll ? undefined : FIRST_SHOWN).map((trade) => {
           const holding = bySymbol.get(trade.symbol);
           const next = holding && !isGone(trade.symbol) ? since(trade, holding) : undefined;
+          const isSoldOut = holding?.soldOutAfter(trade) !== undefined;
           const name = holding ? companyName(holding.stock.name) : trade.symbol;
           return (
             <li key={trade.id} class="group flex items-center gap-3 py-2.5">
@@ -93,9 +100,9 @@ export function TradeHistory({ holdings }: { holdings: PortfolioMoves["holdings"
                     {trade.isHindsight && <span class="font-medium text-ink">Written afterwards, so it isn’t scored.</span>}
                     {next && !trade.isHindsight && (
                       <span class="font-medium text-ink">
-                        {Math.abs(next.own) < TELLING * trade.price * trade.quantity
-                          ? `No answer yet: ${name} itself has barely moved, beyond its market and sector.`
-                          : `${next.own > 0 ? "Right so far" : "Not so far"}: ${name} itself ${next.own > 0 ? "added" : "cost"} ${formatMoney(Math.abs(next.own))}.`}
+                        {!isTelling(next.own, trade, holding!)
+                          ? `No answer yet: ${name} hasn’t moved further on its own than it usually does.`
+                          : `${next.own > 0 ? "Right" : "Wrong"}${isSoldOut ? "" : " so far"}: ${name} itself ${next.own > 0 ? "added" : "cost"} ${formatMoney(Math.abs(next.own))}.`}
                       </span>
                     )}
                   </p>
@@ -106,7 +113,7 @@ export function TradeHistory({ holdings }: { holdings: PortfolioMoves["holdings"
                   <span class="block">
                     {trade.trade_type === "BUY" ? (
                       <>
-                        <span class={`text-sm font-medium ${tint(next.total)}`}>{signed(next.total)}</span> since
+                        <span class={`text-sm font-medium ${tint(next.total)}`}>{signed(next.total)}</span> {isSoldOut ? "until sold" : "since"}
                       </>
                     ) : (
                       <>

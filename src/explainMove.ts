@@ -47,14 +47,18 @@ export function mainPair(parts: { size: number; text: string }[], direction: num
   return second && first.push + second.push >= 0.75 * pushes.reduce((sum, { push }) => sum + push, 0) ? `mostly ${first.text} and ${second.text}` : null;
 }
 
+/** Under this, the market and sector say too little about a stock to be named as the cause of anything it does */
+export const POOR_FIT = 0.2;
+
 /** `when` finishes "Down 3.2%", as in "today" or "over the past month". */
-export function explainMove(split: Explained, company: string, benchmarks: Benchmarks, when: string, sizes: Pick<Split, "market" | "sector" | "own"> = split, days: DaySplit[] = []): Said & { detail: string } {
+export function explainMove(split: Explained, company: string, benchmarks: Benchmarks, when: string, sizes: Pick<Split, "market" | "sector" | "own"> = split, days: DaySplit[] = [], fit?: number | null): Said & { detail: string } {
   const percent = Math.abs(split.total * 100).toFixed(1);
   const headline = percent === "0.0" ? `Flat ${when}` : `${split.total > 0 ? "Up" : "Down"} ${percent}% ${when}`;
 
   const direction = Math.sign(split.total);
   const sectorName = benchmarks.sector && midSentence(benchmarks.sector.name);
-  const main = mainCause(
+  const isRough = fit != null && fit < POOR_FIT;
+  const found = mainCause(
     [
       { size: sizes.market, cause: "market" as const, text: `mostly ${midSentence(benchmarks.market.name)}` },
       { size: sizes.sector, cause: "sector" as const, text: `mostly ${sectorName} doing ${direction > 0 ? "better" : "worse"} than the market` },
@@ -62,9 +66,10 @@ export function explainMove(split: Explained, company: string, benchmarks: Bench
     ],
     direction,
   );
+  const main = isRough && found?.cause !== "company" ? null : found;
   const isAhead = sizes.sector > 0;
   const tug =
-    percent === "0.0"
+    percent === "0.0" || isRough
       ? null
       : tugOfWar(
           [
@@ -74,7 +79,7 @@ export function explainMove(split: Explained, company: string, benchmarks: Bench
           ],
           direction,
         );
-  const cause = percent === "0.0" ? "" : (main?.text ?? "with no single cause");
+  const cause = percent === "0.0" || (isRough && !main) ? "" : (main?.text ?? "with no single cause");
 
   const strays = Math.abs(split.own) / (split.usual || Infinity);
   const ownPart = `${possessive(company)} own part`;

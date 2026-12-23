@@ -41,7 +41,7 @@ function SettingsDialog({ onClose }: { onClose: () => void }) {
             Gemini API key
           </label>
           <p id="settings-gemini-help" class="text-sm text-ink-muted">
-            “Ask Gemini what happened” runs on your own key. It stays in this browser and is sent only to Google.
+            Questions run on your own key. It stays in this browser and is sent only to Google.
           </p>
           <input
             id="settings-gemini-key"

@@ -7,7 +7,6 @@ import { pastPrice, type PastPrice } from "../importTrades";
 import { fetchDailyHistory, formatYahooSymbol, tradingDay, type StockSplit } from "../services/yahooFinance";
 import { Dialog, DialogHeader } from "./Dialog";
 import { dayLabel } from "./PortfolioChart";
-import { TradeEffect } from "./TradeEffect";
 import { shareCount } from "./TradeHistory";
 import { isHindsight } from "../ledger";
 import { btn, input, segment, segmented, size } from "./ui";
@@ -86,7 +85,7 @@ function TradeDialog({ stock, onClose }: { stock: Stock; onClose: () => void }) 
     <Dialog onClose={onClose} labelledBy="trade-title" width="max-w-sm">
       <DialogHeader id="trade-title" title={`Trade ${stock.symbol}`} description={stock.name} onClose={onClose} />
 
-      <form onSubmit={handleSubmit} class="space-y-5 px-5 py-5">
+      <form onSubmit={handleSubmit} class="space-y-4 px-5 py-4">
         <div class={`${segmented} w-full`} role="group" aria-label="Order side">
           {(["BUY", "SELL"] as const).map((side) => (
             <button
@@ -169,7 +168,7 @@ function TradeDialog({ stock, onClose }: { stock: Stock; onClose: () => void }) 
           <Row label={`Estimated total (${currency})`} value={formatMoney(price * numShares)} strong />
           <div class="border-t border-line pt-2" />
           <Row label="Cash available" value={formatMoney(cash)} />
-          <Row label={grew === 1 ? "Shares owned" : "Shares owned now"} value={shareCount(ownedShares)} />
+          {ownedShares > 0 && <Row label={grew === 1 ? "Shares owned" : "Shares owned now"} value={shareCount(ownedShares)} />}
         </dl>
 
         {tradeType === "BUY" && !store.inAccount.value && (
@@ -186,11 +185,9 @@ function TradeDialog({ stock, onClose }: { stock: Stock; onClose: () => void }) 
               onInput={(e) => setReason((e.target as HTMLInputElement).value)}
               class={`${input} h-9 w-full`}
             />
-            <p id="reason-hint" class="text-xs text-ink-subtle">{isPast && isHindsight(date) ? "You already know how this turned out, so it won’t be scored." : "Your trades will show if the company proved you right, leaving out its market and sector."}</p>
+            <p id="reason-hint" class="text-xs text-ink-subtle">{isPast && isHindsight(date) ? "You already know how this turned out, so it won’t be scored." : "You’ll see later if the company proved you right."}</p>
           </div>
         )}
-
-        {tradeType === "BUY" && !isPast && <TradeEffect stock={stock} amount={price * numShares} />}
 
         {(errorMsg || exceedsLimit) && (
           <p role="alert" class="text-sm text-down">

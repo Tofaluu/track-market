@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { asHeld, splitDays, withDividends, type DailyClose } from "./attribution";
 import { adjustForSplits, depositsFor, settle, STARTING_CASH, tradeProblem, type Trade } from "./ledger";
-import { addParts, holdingHistory, holdingMove, judge, lotsOf, sameMoneyIn, totalOf, cashMoves, yearlyReturn, heldIn, hurdleOf } from "./portfolioMove";
+import { addParts, holdingHistory, holdingMove, judge, lotsOf, gapOver, totalOf, cashMoves, yearlyReturn, heldIn } from "./portfolioMove";
 
 function wander(seed: number, start: number, size: number, days = 300): DailyClose[] {
   let state = seed;
@@ -64,35 +64,31 @@ describe("holdingHistory", () => {
   });
 });
 
-describe("sameMoneyIn", () => {
-  const [day1, day2, day3, end] = [market[40], market[90], market[140], market[299]];
-  const dates = market.slice(40).map((day) => day.date);
+describe("gapOver", () => {
+  const start = market.findIndex((day) => day.date === "2026-02-02");
+  const kept = market.slice(start);
+  const dates = kept.map((day) => day.date);
+  const growth = kept.map((day) => day.close);
+  const spy = [trade(dates[0], "SPY", "BUY", 5, growth[0]), trade(dates[20], "SPY", "SELL", 2, growth[20]), trade(dates[40], "SPY", "BUY", 1, growth[40])];
 
-  it("follows the fund from the day the money went in", () => {
-    const worth = sameMoneyIn({ closes: market, dividends: [] }, [trade(day1.date, "RY", "BUY", 10, 100)], dates, 1000);
-    expect(worth[0]).toBeCloseTo(1000, 6);
-    expect(last(worth.map((close) => ({ date: "", close })))).toBeCloseTo((1000 * end.close) / day1.close, 6);
+  it("is nothing for someone who bought the fund itself, over any stretch", () => {
+    const history = holdingHistory({ trades: spy, closes: market, days: [], rates: null, isBroadFund: true });
+    for (const [from, to] of [[-1, dates.length - 1], [10, 30], [30, 60]]) expect(gapOver(history, dates, growth, from, to)).toBeCloseTo(0, 6);
   });
 
-  it("matches an account that held the fund all along", () => {
-    const own = [trade(day1.date, "SPY", "BUY", 5, day1.close), trade(day2.date, "SPY", "SELL", 2, day2.close), trade(day3.date, "SPY", "BUY", 1, day3.close)];
-    const cash = 10_000 - 5 * day1.close + 2 * day2.close - day3.close;
-    expect(sameMoneyIn({ closes: market, dividends: [] }, own, dates, 10_000).at(-1)).toBeCloseTo(cash + 4 * end.close, 6);
+  it("is what the stock made beyond the same money in the fund", () => {
+    const own = [trade(dates[0], "RY", "BUY", 10, 100)];
+    const history = holdingHistory({ trades: own, closes: kept.map(({ date }, i) => ({ date, close: i === 0 ? 100 : 130 })), days: [], rates: null });
+    expect(gapOver(history, dates, growth, -1, dates.length - 1)).toBeCloseTo(1300 - (1000 * growth.at(-1)!) / growth[0], 6);
+    // Up from the first close, then flat
+    expect(gapOver(history, dates, growth, 1, dates.length - 1)).toBeCloseTo(1300 - (1300 * growth.at(-1)!) / growth[1], 6);
   });
 
-  it("matches it with dividends paid as cash too", () => {
-    const dividends = [{ date: day2.date, amount: 3 }];
-    const own = [trade(day1.date, "SPY", "BUY", 5, day1.close)];
-    const worth = sameMoneyIn({ closes: market, dividends }, own, dates, 5 * day1.close, [], [{ date: day2.date, amount: 15 }]);
-    expect(worth.at(-1)).toBeCloseTo(5 * end.close + 15, 6);
-  });
-
-  it("never sells what it hasn't got, however well the stock did", () => {
-    // Up 100-fold, all sold, and all of it put into something else the same day
-    const winner = [trade(day1.date, "NVDA", "BUY", 10, 1), trade(day2.date, "KO", "BUY", 10, 100), trade(day2.date, "NVDA", "SELL", 10, 100)];
-    const worth = sameMoneyIn({ closes: market, dividends: [] }, winner, dates, 0, [{ date: day1.date, amount: 10 }]);
-    expect(Math.min(...worth)).toBeGreaterThan(5);
-    expect(worth.at(-1)).toBeCloseTo((10 * end.close) / day1.close, 6);
+  it("stops counting once everything is sold", () => {
+    const own = [trade(dates[0], "RY", "BUY", 10, 100), trade(dates[10], "RY", "SELL", 10, 150)];
+    const history = holdingHistory({ trades: own, closes: kept.map(({ date }) => ({ date, close: 150 })), days: [], rates: null });
+    expect(gapOver(history, dates, growth, -1, 10)).toBeCloseTo(1500 - (1000 * growth[10]) / growth[0], 6);
+    expect(gapOver(history, dates, growth, 12, 40)).toBeCloseTo(0, 6);
   });
 });
 
@@ -265,18 +261,4 @@ describe("heldIn", () => {
     // From the second close, only what was there then
     expect(heldIn([10, 20, 40], 100, [0, 50, 0], 1)).toEqual([200]);
   });
-});
-
-it("sets the hurdle where the verdict changes", () => {
-  // A company that swings 1% on its own each day
-  const moves = Array.from({ length: 250 }, (_, i) => (i % 2 ? 0.01 : -0.01));
-  const hurdle = hurdleOf(moves)!;
-  expect(hurdle).toBeGreaterThan(0.4);
-  const verdictAt = (year: number) => {
-    // The same swings, leaning far enough to add up to `year`
-    const lean = year / 250;
-    const swing = Math.sqrt(0.01 ** 2 - lean ** 2);
-    return judge(moves.map((move, i) => ({ date: String(1000 + i), own: Math.sign(move) * swing + lean, isSplit: true })))!.isClear;
-  };
-  expect([verdictAt(hurdle * 0.98), verdictAt(hurdle * 1.02)]).toEqual([false, true]);
 });

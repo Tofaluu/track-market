@@ -1,7 +1,7 @@
 // Splits what a portfolio gained or lost, in dollars, into the market, sectors, the companies themselves, the
 // exchange rate and the timing of trades. The parts always add up to the change in the account's value.
 import { logWeight, rescale, type DailyClose, type DaySplit } from "./attribution";
-import { dayOfTrade, inOrder, signedShares, type Payment, type Trade } from "./ledger";
+import { dayOfTrade, signedShares, type Payment, type Trade } from "./ledger";
 
 export type MoneyParts = {
   market: number;
@@ -260,52 +260,22 @@ export function heldIn(growth: number[], start: number, deposits: number[], from
 }
 
 /**
- * What the account would be worth on each date with one fund in place of everything it held. Every buy spends the same
- * share of its cash and every sale sells the same share of what that buy became, so it can never sell what it hasn't got.
+ * How far a holding got ahead of the same money in a fund, from the close of `dates[from]` (-1 for the very start) to
+ * the close of `dates[to]`. Every purchase goes into the fund on its day, and every sale and dividend comes out on its day.
  */
-export function sameMoneyIn(fund: { closes: DailyClose[]; dividends: Payment[] }, trades: Trade[], dates: string[], startingCash = 0, deposits: Payment[] = [], paid: Payment[] = []): number[] {
-  const priceOn = lookup(fund.closes);
-  const orders = new Map<string, Trade[]>();
-  for (const trade of inOrder(trades)) orders.set(dayOfTrade(trade), [...(orders.get(dayOfTrade(trade)) ?? []), trade]);
-  const sumOn = (payments: Payment[], day: string) => payments.reduce((sum, { date, amount }) => (date === day ? sum + amount : sum), 0);
-  const days = [...new Set([...orders.keys(), ...[...deposits, ...paid, ...fund.dividends].map(({ date }) => date)])].sort();
-
-  const held = new Map<string, { shares: number; units: number }>();
-  const unitsHeld = () => [...held.values()].reduce((sum, { units }) => sum + units, 0);
-  let accountCash = startingCash;
-  let cash = startingCash;
-  const buy = (trade: Trade, price: number) => {
-    const cost = trade.quantity * trade.price;
-    const spent = cash * (accountCash > cost ? cost / accountCash : 1);
-    const before = held.get(trade.symbol) ?? { shares: 0, units: 0 };
-    held.set(trade.symbol, { shares: before.shares + trade.quantity, units: before.units + spent / price });
-    accountCash = Math.max(0, accountCash - cost);
-    cash -= spent;
-  };
-  const sell = (trade: Trade, price: number) => {
-    const { shares, units } = held.get(trade.symbol) ?? { shares: 0, units: 0 };
-    const sold = shares > 0 ? Math.min(1, trade.quantity / shares) : 0;
-    held.set(trade.symbol, { shares: shares * (1 - sold), units: units * (1 - sold) });
-    accountCash += trade.quantity * trade.price;
-    cash += units * sold * price;
-  };
-
-  let next = 0;
-  return dates.map((date, i) => {
-    for (; next < days.length && (days[next] <= date || i === dates.length - 1); next++) {
-      const day = days[next];
-      const added = sumOn(deposits, day);
-      // Paid out as cash, the same as the dividends of what it stands in for
-      cash += added + unitsHeld() * sumOn(fund.dividends, day);
-      accountCash += added + sumOn(paid, day);
-      // A day's sales pay for its purchases, unless the shares sold were only bought that day
-      const today = orders.get(day) ?? [];
-      const isEarly = (trade: Trade) => trade.trade_type === "SELL" && (held.get(trade.symbol)?.shares ?? 0) >= trade.quantity * (1 - 1e-9);
-      const early = new Set(today.filter(isEarly));
-      for (const trade of [...early, ...today.filter((trade) => !early.has(trade))]) (trade.trade_type === "BUY" ? buy : sell)(trade, priceOn(day));
-    }
-    return cash + unitsHeld() * priceOn(date);
-  });
+export function gapOver(history: HoldingDay[], dates: string[], growth: number[], from: number, to: number): number {
+  const days = new Map(history.map((day) => [day.date, day]));
+  let worth = history.reduce((found, day) => (from >= 0 && day.date <= dates[from] ? day.worth : found), 0);
+  let inFund = worth;
+  for (let i = from + 1; i <= to; i++) {
+    if (i > 0) inFund *= growth[i] / growth[i - 1];
+    const day = days.get(dates[i]);
+    if (!day) continue;
+    // Whatever the shares' worth changed by that they didn't earn was bought, sold or paid out
+    inFund += day.worth - worth - totalOf(day);
+    worth = day.worth;
+  }
+  return worth - inFund;
 }
 
 /**
@@ -384,13 +354,4 @@ export function judge(days: Pick<HoldingDay, "date" | "own" | "isSplit">[]): Ver
   const soFar = moves.length / DAYS_A_YEAR;
   for (let more = 0.25; yearsToTell === null && more <= MOST_YEARS; more += 0.25) if (isClearAfter(1 + more / soFar)) yearsToTell = more;
   return { isAhead: total > 0, chance: tailOf(Math.abs(total) / Math.sqrt(variance)), isClear, yearsToTell };
-}
-
-/** How far a company would have to beat its market and sector in a year before luck stopped being a fair answer, from its own daily moves. */
-export function hurdleOf(moves: number[]): number | null {
-  if (moves.length < 100) return null;
-  const variance = (moves.reduce((sum, move) => sum + move ** 2, 0) / moves.length) * DAYS_A_YEAR;
-  const prior = variance / 9;
-  const spread = variance + prior;
-  return Math.sqrt(2 * spread * (CLEAR + Math.log(spread / prior) / 2));
 }

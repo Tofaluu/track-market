@@ -55,3 +55,9 @@ it("names both when two pushed about as hard against a third", () => {
   const parts = { ...NO_PARTS, market: 2091, own: 2051, sector: -3400 };
   expect(explainPortfolio(parts, 100_000, "today", (amount) => `$${amount}`).headline).toBe("Up $742 (0.7%) today. The market and your companies lifted it, but your sectors held it back.");
 });
+
+it("doesn't blame a market the stock hardly follows", () => {
+  const rough = (market: number, own: number) => explainMove({ total: market + own, market, sector: 0, own, usual: 0.01 }, "GameStop", chips, "today", undefined, [], 0.01).headline;
+  expect(rough(0.05, 0.001)).toBe("Up 5.1% today.");
+  expect(rough(0.001, 0.05)).toBe("Up 5.1% today, mostly GameStop itself.");
+});

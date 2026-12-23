@@ -1,14 +1,17 @@
-// Left rail: the portfolio, a search that covers every US and Canadian listing, and the watchlist.
+// Left rail: the portfolio, a search that covers every US and Canadian listing, what's owned and what's watched.
+import { computed } from "@preact/signals";
 import { memo } from "preact/compat";
 import { useEffect, useState } from "preact/hooks";
 import { formatMoney, formatPercentChange, formatPrice } from "../format";
 import { portfolioMoves } from "../portfolio";
+import { isWide } from "../screen";
 import { searchListings, type Listing } from "../services/yahooFinance";
 import { store } from "../state";
 import type { Stock } from "../stocks";
-import { shareCount } from "./TradeHistory";
 import { accountValue } from "./PortfolioView";
-import { input, label } from "./ui";
+import { StatusBar } from "./StatusBar";
+import { Account, Brand } from "./Toolbar";
+import { input } from "./ui";
 import { usePriceTick, useRevealed } from "./usePriceTick";
 
 function Change({ percent, class: extra = "" }: { percent: number; class?: string }) {
@@ -23,12 +26,16 @@ function Change({ percent, class: extra = "" }: { percent: number; class?: strin
 }
 
 const rowClass = (selected: boolean) =>
-  `flex w-full cursor-pointer flex-col gap-0.5 rounded-md px-3 py-2.5 text-left transition-[background-color,transform] duration-150 ease-out active:scale-[0.985] ${
+  `flex w-full cursor-pointer flex-col gap-0.5 rounded-md px-3 py-2 text-left transition-[background-color,transform] duration-150 ease-out active:scale-[0.985] ${
     selected ? "bg-raised-hover" : "hover:bg-raised active:bg-raised-hover"
   }`;
 
+const owned = computed(() => new Set(store.positions.value.map((position) => position.symbol)));
+/** As the list shows them: owned first, then watched */
+export const listOrder = computed(() => [...store.stocks.value].sort((a, b) => Number(owned.value.has(b.symbol)) - Number(owned.value.has(a.symbol))));
+
 // Memoized so a price tick only re-renders the rows whose quote changed.
-const WatchlistRow = memo(function WatchlistRow({ stock, selected, shares }: { stock: Stock; selected: boolean; shares?: number }) {
+const WatchlistRow = memo(function WatchlistRow({ stock, selected }: { stock: Stock; selected: boolean }) {
   const pending = stock.synced === false;
   const tick = usePriceTick(pending ? null : stock.price);
   const reveal = useRevealed(pending) ? "enter-fade" : "";
@@ -36,15 +43,15 @@ const WatchlistRow = memo(function WatchlistRow({ stock, selected, shares }: { s
     <li>
       <button type="button" aria-current={selected ? "page" : undefined} class={rowClass(selected)} onClick={() => store.open(stock.symbol)}>
         <span class="flex w-full items-baseline justify-between gap-3">
-          <span class="flex items-baseline gap-1.5">
-            <span class="text-sm font-semibold text-ink">{stock.symbol}</span>
-            <span class="text-2xs text-ink-subtle">{[!shares || stock.currency !== store.currency.value ? stock.currency : "", shares && `${shareCount(shares)} ${shares === 1 ? "share" : "shares"}`].filter(Boolean).join(" · ")}</span>
-          </span>
+          <span class="text-sm font-semibold text-ink">{stock.symbol}</span>
           {pending ? (
             <span class="h-3.5 w-14 animate-pulse rounded bg-raised-hover" aria-label="Loading price" />
           ) : (
             <span class={`text-sm font-medium tabular-nums text-ink ${reveal}`}>
-              <span {...tick}>{formatPrice(stock.price)}</span>
+              <span {...tick}>
+                {stock.currency !== store.currency.value && (stock.currency === "USD" ? "US" : "CA")}
+                {formatPrice(stock.price)}
+              </span>
             </span>
           )}
         </span>
@@ -102,12 +109,12 @@ function useListings(query: string) {
 export function StockList() {
   const query = store.searchQuery.value.trim();
   const { isLoading, listings } = useListings(query);
-  const matches = store.filteredStocks.value;
+  const filtered = new Set(store.filteredStocks.value);
+  const matches = listOrder.value.filter((stock) => filtered.has(stock));
   // Yahoo can see past a typo to a stock that's already here
   const stocks = matches.length > 0 ? matches : store.stocks.value.filter((stock) => listings?.some((listing) => listing.symbol === stock.symbol));
   const listed = new Set(store.stocks.value.map((stock) => stock.symbol));
   const others = (listings ?? []).filter((listing) => !listed.has(listing.symbol));
-  const shares = new Map(store.positions.value.map((position) => [position.symbol, position.quantity]));
   const isOnScreen = store.isListOpen.value && store.selectedSymbol.value === null;
 
   const openFirst = () => {
@@ -123,9 +130,14 @@ export function StockList() {
   };
 
   return (
-    <aside aria-label="Stocks" class={`h-full w-full shrink-0 flex-col border-r border-line bg-canvas md:flex md:w-[300px] ${isOnScreen ? "flex" : "hidden"}`}>
-      <div class="space-y-2 border-b border-line p-1.5 pb-3">
-        <PortfolioRow />
+    <aside aria-label="Stocks" class={`h-full w-full shrink-0 flex-col border-r border-line bg-canvas md:flex md:w-72 ${isOnScreen ? "flex" : "hidden"}`}>
+      {isWide.value && (
+        <div class="flex h-14 shrink-0 items-center justify-between pr-1.5 pl-4">
+          <Brand />
+          <Account />
+        </div>
+      )}
+      <div class="space-y-2 p-1.5 max-md:pt-3 md:pt-0">
         <form
           role="search"
           class="relative mx-1.5"
@@ -153,19 +165,31 @@ export function StockList() {
             class={`${input} h-9 pl-8`}
           />
         </form>
+        <PortfolioRow />
       </div>
 
-      <div class="flex-1 overflow-y-auto p-1.5 pb-6">
-        <ul class="space-y-0.5">
-          {stocks.map((stock) => (
-            <WatchlistRow key={stock.symbol} stock={stock} selected={store.selectedSymbol.value === stock.symbol} shares={shares.get(stock.symbol)} />
-          ))}
-        </ul>
+      <div class="flex-1 overflow-y-auto px-1.5 pb-4">
+        {[
+          { name: "You own", list: stocks.filter((stock) => owned.value.has(stock.symbol)) },
+          { name: "Watching", list: stocks.filter((stock) => !owned.value.has(stock.symbol)) },
+        ].map(
+          ({ name, list }) =>
+            list.length > 0 && (
+              <section key={name} aria-label={name}>
+                <h2 class="px-3 pt-2 pb-1 text-xs text-ink-subtle">{name}</h2>
+                <ul>
+                  {list.map((stock) => (
+                    <WatchlistRow key={stock.symbol} stock={stock} selected={store.selectedSymbol.value === stock.symbol} />
+                  ))}
+                </ul>
+              </section>
+            ),
+        )}
         {!query && stocks.length === 0 && <p class="px-3 py-6 text-sm text-ink-muted">Your watchlist is empty. Search for a company to add it.</p>}
 
         {query && (
           <section aria-label="Search results" aria-busy={isLoading} class="mt-3">
-            {others.length > 0 && <h3 class={`${label} px-3 pb-1`}>Add to watchlist</h3>}
+            {others.length > 0 && <h3 class="px-3 pb-1 text-xs text-ink-subtle">Add to watchlist</h3>}
             <ul class="space-y-0.5">
               {others.map((listing) => (
                 <li key={listing.symbol}>
@@ -187,6 +211,7 @@ export function StockList() {
           </section>
         )}
       </div>
+      {isWide.value && <StatusBar />}
     </aside>
   );
 }

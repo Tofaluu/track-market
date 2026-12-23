@@ -4,6 +4,9 @@ import { expect, openApp, test } from "./market";
 const dollars = (text: string) => Number(text.replace("−", "-").replace(/[^\d.-]/g, ""));
 const partsIn = async (section: Locator) => (await section.locator("dl dd:last-child:not([data-total])").allInnerTexts()).map(dollars);
 
+/** Opens the split into market, sector and company. */
+const openSplit = (page: Page) => page.getByText("Was it the market, the sector or the company?").click();
+
 /** Drags across the price chart, from one fraction of its width to another. */
 async function drag(page: Page, from: number, to: number) {
   const box = (await page.getByRole("group", { name: /price chart/ }).boundingBox())!;
@@ -15,10 +18,18 @@ async function drag(page: Page, from: number, to: number) {
 
 test("a first visit explains the sample portfolio without signing in", async ({ page }) => {
   await openApp(page);
-  await expect(page.getByText("This sample portfolio")).toBeVisible();
-  await expect(page.getByText(/Chance alone would move them that far/)).toBeVisible();
-  await page.getByRole("button", { name: "Latest day" }).click();
+  await expect(page.getByText("This is a sample.")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^You’re \$[\d,]+ (ahead of|behind) the market\.$/);
   const why = page.getByRole("region", { name: "Why it moved" });
+
+  // The stocks add up to the gap in the headline, to within the dollar each one is rounded to
+  const gap = (await page.getByRole("heading", { level: 1 }).innerText()).match(/(\$[\d,]+) (ahead|behind)/)!;
+  const gaps = (await why.locator("ul > li").allInnerTexts()).map((text) => dollars(text.match(/[+−]\$[\d,.]+\s*$/)![0]));
+  expect(gaps.length).toBeGreaterThan(4);
+  expect(Math.abs(gaps.reduce((sum, amount) => sum + amount, 0) - dollars(gap[1]) * (gap[2] === "ahead" ? 1 : -1))).toBeLessThan(5);
+
+  await page.getByRole("button", { name: "Today" }).click();
+  await openSplit(page);
   await expect(why).toContainText(/Down \$[\d,.]+ \([\d.]+%\) today, mostly your companies themselves/);
 
   // The parts add up to the headline, to within the cent each one is rounded to
@@ -29,6 +40,35 @@ test("a first visit explains the sample portfolio without signing in", async ({ 
   const unusual = page.getByRole("region", { name: "Not just the market" });
   await expect(unusual).toContainText("NVIDIA");
   await expect(unusual.getByRole("link", { name: "Nvidia sinks after warning on sales" })).toHaveAttribute("href", "https://example.com/story");
+});
+
+test("without a key, saved answers show what asking is like", async ({ page }) => {
+  await openApp(page);
+  const ask = page.getByRole("region", { name: "Ask about your portfolio" });
+  await ask.getByRole("button", { name: "What am I betting on?" }).click();
+  await expect(ask.getByRole("article")).toContainText("A real answer from Gemini, saved");
+  await ask.getByLabel("Ask about your portfolio").fill("Why am I behind?");
+  await ask.getByRole("button", { name: "Ask", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Gemini key" })).toBeVisible();
+});
+
+test("a question about the portfolio goes out with its exact figures", async ({ page }) => {
+  await openApp(page);
+  await page.evaluate(() => localStorage.setItem("marketpulse_gemini_api_key", "made-up-key"));
+  await page.reload();
+  let prompt = "";
+  await page.route("https://generativelanguage.googleapis.com/**", (route) => {
+    prompt = route.request().postDataJSON().contents[0].parts[0].text;
+    return route.fulfill({ json: { candidates: [{ content: { parts: [{ text: "Mostly NVIDIA." }] } }] } });
+  });
+  const ask = page.getByRole("region", { name: "Ask about your portfolio" });
+  await ask.getByLabel("Ask about your portfolio").fill("Why am I behind?");
+  await ask.getByRole("button", { name: "Ask", exact: true }).click();
+  await expect(ask.getByRole("article")).toContainText("Mostly NVIDIA.");
+  const headline = (await page.getByRole("heading", { level: 1 }).innerText()).match(/\$[\d,]+/)![0];
+  expect(prompt).toContain("They ask: Why am I behind?");
+  expect(prompt).toMatch(new RegExp(`so the account is [+−]\\${headline}`));
+  expect(prompt).toContain("Do not recommend buying, selling or holding");
 });
 
 test("someone can start their own portfolio, buy, sell and come back to it", async ({ page }) => {
@@ -96,9 +136,9 @@ test("dragging across the chart explains just that stretch", async ({ page }) =>
 test("the browser's Back button returns to the portfolio", async ({ page }) => {
   await openApp(page);
   await page.getByRole("button", { name: /^XOM/ }).first().click();
-  await expect(page.getByRole("heading", { name: "ExxonMobil" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "ExxonMobil", exact: true })).toBeVisible();
   await page.goBack();
-  await expect(page.getByRole("heading", { name: "Sample portfolio" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: /the market/ })).toBeVisible();
 });
 
 test("switching stock with a stretch selected starts clean", async ({ page }) => {
@@ -109,7 +149,7 @@ test("switching stock with a stretch selected starts clean", async ({ page }) =>
   await drag(page, 0.3, 0.5);
   await expect(why).toContainText(/from \w+\s\d+, 2026 to/);
   await page.getByRole("button", { name: /^AAPL/ }).click();
-  await expect(page.getByRole("heading", { name: "Apple" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Apple", exact: true })).toBeVisible();
   await expect(why).toContainText("over the past 6 months");
   await expect(why).toContainText("Apple itself");
   await expect(page.getByRole("button", { name: "Back to live" })).toHaveCount(0);
@@ -152,8 +192,9 @@ test("a broker's file becomes a portfolio, and the sample can be brought back", 
   await expect(holdings.getByRole("row", { name: /NVDA/ })).toContainText("$1,680.00");
   await expect(holdings.getByRole("row", { name: /KO/ })).toContainText("2.5 shares");
   await expect(holdings.getByRole("row", { name: /Cash/ })).toContainText("$1.76"); // Coca-Cola's dividend on 2.5 shares
-  await page.getByRole("button", { name: "Since start" }).click();
+  await page.getByRole("button", { name: "Skill or luck?" }).click();
   await expect(page.getByText(/Chance alone would move them that far/)).toBeVisible();
+  await page.getByRole("button", { name: "Holdings", exact: true }).click();
 
   // Counting in US dollars gives back the exact price in the file, not one converted twice
   await page.getByRole("button", { name: "USD", exact: true }).click();
@@ -166,7 +207,7 @@ test("a broker's file becomes a portfolio, and the sample can be brought back", 
   await expect(holdings.getByRole("row", { name: /NVDA/ })).toBeVisible();
   await expect(holdings.getByRole("row", { name: /KO/ })).toHaveCount(0);
   await page.getByRole("button", { name: "Show the sample" }).click();
-  await expect(page.getByText("This sample portfolio")).toBeVisible();
+  await expect(page.getByText("This is a sample.")).toBeVisible();
   await page.getByRole("button", { name: "Undo" }).click();
   await page.getByRole("button", { name: "Trades", exact: true }).click();
   await expect(page.getByText("Bought 10 NVIDIA at $100.00")).toBeVisible();
@@ -178,8 +219,8 @@ test("a portfolio of index funds alone works", async ({ page }) => {
   await page.getByLabel("Trades as CSV").fill("Date,Symbol,Action,Quantity,Currency\n2026-03-04,SPY,Buy,10,USD\n2026-03-04,VOO,Buy,10,USD");
   await page.getByRole("button", { name: "Read trades" }).click();
   await page.getByRole("button", { name: "Import", exact: true }).click();
-  await page.getByRole("button", { name: "What it rides on" }).click();
-  await expect(page.getByRole("region", { name: "What it rides on" })).toContainText("100% of the daily swings in what you own come from the market.");
+  await page.getByRole("button", { name: "What moves it" }).click();
+  await expect(page.getByRole("region", { name: "What moves it" })).toContainText("100% of the daily swings in what you own come from the market.");
 });
 
 test("a purchase can be dated in the past, at that day's price", async ({ page }) => {
@@ -192,9 +233,9 @@ test("a purchase can be dated in the past, at that day's price", async ({ page }
   await expect(dialog).toContainText("The price is that day’s close.");
   await dialog.getByRole("button", { name: "Buy 1 MSFT" }).click();
   await page.getByRole("button", { name: /^Portfolio/ }).click();
-  await page.getByRole("button", { name: "Since start" }).click();
   await expect(page.getByRole("region", { name: "Why it moved" })).toContainText("since Jun 10");
   // Anyone can pick a winner afterwards, so there's no verdict, and its file says so too
+  await page.getByRole("button", { name: "Skill or luck?" }).click();
   await expect(page.getByRole("region", { name: "Skill or luck?" })).toContainText("picked in hindsight");
   const saved = page.waitForEvent("download");
   await page.getByRole("button", { name: "Save trades as CSV" }).click();
@@ -203,7 +244,9 @@ test("a purchase can be dated in the past, at that day's price", async ({ page }
 
 test("Gemini is asked only about the days on screen, and its links are checked", async ({ page }) => {
   await openApp(page, "/#/NVDA");
-  await page.getByRole("button", { name: "Ask Gemini what happened" }).click();
+  const ask = page.getByRole("region", { name: "Ask about NVIDIA" });
+  await ask.getByLabel("Ask about NVIDIA").fill("What happened?");
+  await ask.getByRole("button", { name: "Ask", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "Gemini key" })).toBeVisible();
   await page.getByLabel("Gemini API key").fill("made-up-key");
   await page.getByRole("button", { name: "Save" }).click();
@@ -214,11 +257,10 @@ test("Gemini is asked only about the days on screen, and its links are checked",
     const grounding = { groundingChunks: [{ web: { uri: "https://example.com/a", title: "example.com" } }], groundingSupports: [{ segment: { endIndex: 19 }, groundingChunkIndices: [0] }] };
     return route.fulfill({ json: { candidates: [{ content: { parts: [{ text }] }, groundingMetadata: grounding }] } });
   });
-  await page.getByRole("button", { name: "Ask Gemini what happened" }).click();
-  const why = page.getByRole("region", { name: "Why it moved" });
-  await expect(why).toContainText("A warning on sales.");
-  await expect(why.getByRole("link", { name: "1", exact: true })).toHaveAttribute("href", "https://example.com/a");
-  await expect(why.locator("a[href^=javascript], img")).toHaveCount(0);
+  await ask.getByRole("button", { name: "What happened?" }).click();
+  await expect(ask).toContainText("A warning on sales.");
+  await expect(ask.getByRole("link", { name: "1", exact: true })).toHaveAttribute("href", "https://example.com/a");
+  await expect(ask.locator("a[href^=javascript], img")).toHaveCount(0);
   expect(prompt).toContain("From the close on 2026-12-21 to the close on 2026-12-22, NVIDIA's stock moved −20.0%");
 });
 
@@ -234,7 +276,7 @@ test.describe("in the United States", () => {
 
   test("the account is counted in US dollars", async ({ page }) => {
     await openApp(page);
-    await expect(page.getByText(/the same money left in VT/)).toBeVisible();
+    await expect(page.getByText(/The market here is VT/)).toBeVisible();
     await page.getByRole("button", { name: "Start empty" }).click();
     await page.getByRole("button", { name: /^NVDA/ }).click();
     await page.getByRole("button", { name: "Trade", exact: true }).click();
@@ -256,7 +298,7 @@ test.describe("on a phone", () => {
     expect(await fits()).toBe(true);
     await page.getByRole("button", { name: "Stocks" }).tap();
     await page.getByRole("button", { name: /^SHOP/ }).tap();
-    await expect(page.getByRole("heading", { name: "Shopify" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Shopify", exact: true })).toBeVisible();
     expect(await fits()).toBe(true);
     await page.getByRole("button", { name: /go to your portfolio/ }).tap();
     await expect(page.getByRole("region", { name: "Why it moved" })).toBeVisible();
@@ -291,6 +333,8 @@ test("dragging across the portfolio's chart explains that stretch", async ({ pag
   await page.mouse.down();
   await page.mouse.move(box.x + box.width * 0.6, box.y + 80, { steps: 5 });
   await page.mouse.up();
+  await expect(why.getByRole("heading", { level: 1 })).toHaveText(/^You were .* the market from \w+\s\d+ to \w+\s\d+\.$/);
+  await openSplit(page);
   await expect(why).toContainText(/(Up|Down) \$[\d,.]+ \([\d.]+%\) from \w+\s\d+ to \w+\s\d+/);
   const said = await why.getByText(/^(Up|Down) /).innerText();
   const parts = await partsIn(why);
@@ -310,8 +354,8 @@ test("dividends count, and trades can be saved to a file", async ({ page }) => {
   await page.getByLabel("Trades as CSV").fill("Date,Symbol,Action,Quantity,Price,Currency\n2026-10-01,KO,Buy,100,95,USD");
   await page.getByRole("button", { name: "Read trades" }).click();
   await page.getByRole("button", { name: "Import", exact: true }).click();
-  await page.getByRole("button", { name: "Since start" }).click();
   // 100 shares went from $95 to $101 and paid 50 cents each
+  await openSplit(page);
   await expect(page.getByText(/^Up \$650\.00 \(6\.8%\)/)).toBeVisible();
   await expect(page.getByText(/Includes \$50\.00 in dividends/)).toBeVisible();
   await expect(page.getByRole("row", { name: /Cash/ })).toContainText("$50.00");
@@ -325,31 +369,30 @@ test("dividends count, and trades can be saved to a file", async ({ page }) => {
 
 test("a portfolio can be put among a thousand blind picks", async ({ page }) => {
   await openApp(page);
+  await page.getByRole("button", { name: "Skill or luck?" }).click();
   const pickers = page.getByRole("region", { name: "Skill or luck?" });
   await pickers.scrollIntoViewIfNeeded();
   await expect(pickers).toContainText(/Your companies did better than [\d,]+ of 1,000/);
   await expect(pickers.locator("circle")).toHaveCount(1000);
 });
 
-test("buying shows what it does to the bets already made", async ({ page }) => {
+test("the reason for a purchase is kept and followed up", async ({ page }) => {
   await openApp(page, "/#/XOM");
   await page.getByRole("button", { name: "Trade", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Shares").fill("5");
-  await expect(dialog.getByText(/^It moves .* what you already own\./)).toBeVisible();
-
   await dialog.getByLabel("Why this company?").fill("Oil is coming back.");
   await dialog.getByRole("button", { name: "Buy 5 XOM" }).click();
   await page.getByRole("button", { name: /^Portfolio/ }).click();
   await page.getByRole("button", { name: "Trades", exact: true }).click();
   await expect(page.getByText("“Oil is coming back.”")).toBeVisible();
-  await expect(page.getByText(/“Everyone building AI.*(Right|Not) so far: NVIDIA itself (added|cost)/)).toBeVisible();
+  await expect(page.getByText(/“Everyone building AI.*(Right so far|Wrong so far|No answer yet): NVIDIA/)).toBeVisible();
 });
 
 test("opening a link leaves the watchlist alone until asked", async ({ page }) => {
   await openApp(page, "/#/BA");
   const list = page.getByRole("complementary");
-  await expect(page.getByRole("heading", { name: "Boeing" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Boeing", exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: "Why it moved" })).toContainText("Boeing itself");
   await expect(list.getByRole("button", { name: /^BA/ })).toHaveCount(0);
   await page.getByRole("button", { name: "Add to watchlist" }).click();
@@ -370,7 +413,7 @@ test("showing the account in the other currency only converts it", async ({ page
   await page.getByLabel("Trades as CSV").fill("Date,Symbol,Action,Quantity,Currency\n2026-03-04,KO,Buy,100,USD\n2026-09-02,KO,Sell,60,USD\n2026-10-01,RY,Buy,3,CAD");
   await page.getByRole("button", { name: "Read trades" }).click();
   await page.getByRole("button", { name: "Import", exact: true }).click();
-  const worth = async () => Number((await page.getByRole("heading", { name: "Your portfolio" }).locator("xpath=following-sibling::div").innerText()).replace(/[$,]/g, ""));
+  const worth = async () => Number((await page.getByRole("complementary").getByRole("button", { name: /^Portfolio/ }).innerText()).match(/\$([\d,.]+)/)![1].replace(/,/g, ""));
   await page.getByRole("button", { name: "CAD", exact: true }).click();
   await expect(page.getByRole("row", { name: /KO/ })).toBeVisible();
   const cad = await worth();
@@ -414,4 +457,11 @@ test("shares imported with today's date can be sold today", async ({ page }) => 
   await page.getByRole("dialog").getByRole("button", { name: "Sell", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: /^Sell 1 / }).click();
   await expect(page.getByText(/^Sold/).first()).toBeVisible();
+});
+
+test("all of a stock's history shows its price without a made-up explanation", async ({ page }) => {
+  await openApp(page, "/#/NVDA");
+  await page.getByRole("button", { name: "All", exact: true }).click();
+  await expect(page.getByText("all its history", { exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Why it moved" })).not.toContainText(/(Up|Down) [\d.]+%/);
 });

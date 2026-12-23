@@ -5,11 +5,12 @@ import { ImportDialog } from "./components/ImportDialog";
 import { focusSearch, PortfolioView } from "./components/PortfolioView";
 import { SharedView } from "./components/SharedView";
 import { StatusBar } from "./components/StatusBar";
-import { StockList } from "./components/StockList";
+import { listOrder, StockList } from "./components/StockList";
 import { StockView } from "./components/StockView";
 import { Toast } from "./components/Toast";
 import { Toolbar } from "./components/Toolbar";
 import { TradeModal } from "./components/TradeModal";
+import { isWide } from "./screen";
 import { keepPortfolioFresh } from "./portfolio";
 import { keepQuotesFresh } from "./services/keepQuotesFresh";
 import { store } from "./state";
@@ -21,7 +22,7 @@ function onKeyDown(event: KeyboardEvent) {
     focusSearch();
   } else if (event.key === "j" || event.key === "k") {
     // The portfolio sits above the first stock, as it does on screen
-    const screens = [null, ...store.stocks.value.map((stock) => stock.symbol)];
+    const screens = [null, ...listOrder.value.map((stock) => stock.symbol)];
     const at = screens.indexOf(store.selectedSymbol.value) + (event.key === "j" ? 1 : -1);
     store.open(screens[(at + screens.length) % screens.length]);
   } else return;
@@ -40,16 +41,17 @@ export function App() {
 
   const stock = store.selectedStock.value;
   const shared = store.shared.value;
+  const hasList = isWide.value && !shared;
   return (
     <main class="flex h-[100dvh] w-screen flex-col bg-canvas text-ink antialiased">
-      <Toolbar />
+      {!hasList && <Toolbar />}
       <div class="flex min-h-0 flex-1">
         {!shared && <StockList />}
         <section class={`min-w-0 flex-1 ${store.isListOpen.value && !stock ? "hidden md:block" : ""}`}>
           <ErrorBoundary key={shared ? "shared" : (stock?.symbol ?? "")}>{shared ? <SharedView move={shared} /> : stock ? <StockView stock={stock} /> : <PortfolioView />}</ErrorBoundary>
         </section>
       </div>
-      <StatusBar />
+      {!hasList && <StatusBar />}
       <AuthModal />
       <TradeModal isOpen={store.isTradeModalOpen.value} onClose={() => (store.isTradeModalOpen.value = false)} />
       <ImportDialog />

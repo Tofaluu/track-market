@@ -1,16 +1,18 @@
 // Price chart: explains the stretch on screen, or any part of it that's selected.
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { isBroadFund } from "../benchmarks";
+import { isBroadFund, isFund } from "../benchmarks";
 import { companyName, formatPercentChange, formatPrice, formatSignedChange, formatVolume } from "../format";
 import { fitOf, addUp, growthOf, standoutDays, type DaySplit } from "../attribution";
 import { fetchPriceChart, formatYahooSymbol, tradingDay, type ChartPoint, type PriceChart, type Timeframe } from "../services/yahooFinance";
 import { linkTo, store } from "../state";
 import type { Stock } from "../stocks";
 import { btn, label, segment, segmented, size } from "./ui";
-import { AskWhy } from "./AskWhy";
+import { movePrompt, stockPrompt } from "../services/gemini";
+import { AskGemini, type Suggestion } from "./AskGemini";
 import { Headlines } from "./Headlines";
 import { useMoveSplit } from "./useMoveSplit";
 import { usePriceTick } from "./usePriceTick";
+import { stepsBetween } from "./PortfolioChart";
 import { MoveHeadline, MoveParts } from "./WhyItMoved";
 
 const TIMEFRAMES: { value: Timeframe; long: string; when: string }[] = [
@@ -20,6 +22,7 @@ const TIMEFRAMES: { value: Timeframe; long: string; when: string }[] = [
   { value: "6M", long: "the past 6 months", when: "over the past 6 months" },
   { value: "1Y", long: "the past year", when: "over the past year" },
   { value: "5Y", long: "the past 5 years", when: "over the past 5 years" },
+  { value: "All", long: "all its history", when: "in all" },
 ];
 
 /** Timeframes whose points are whole days, so any stretch of them can be explained */
@@ -148,17 +151,18 @@ export function ChartView({ stock }: ChartViewProps) {
   const split = useMoveSplit(stock, timeframe === "5Y" ? "10y" : "2y");
   const canExplain = EXPLAINABLE.includes(timeframe);
   const daysBetween = (first: number, last: number): DaySplit[] => {
-    if (split.status !== "ready" || points.length === 0) return [];
+    if (split.status !== "ready" || !points[first]) return [];
     const start = dayOf(points[first]);
     const end = points[last + 1] && dayOf(points[last + 1]);
     return split.days.filter((day) => day.date >= start && (!end || day.date < end));
   };
   const shownDays = useMemo(
-    () => (timeframe === "1D" && split.status === "ready" ? split.days.slice(-1) : daysBetween(0, points.length - 1)),
+    // Daily prices don't reach back to the start of an old company, so "All" shows the price alone
+    () => (timeframe === "All" ? [] : timeframe === "1D" && split.status === "ready" ? split.days.slice(-1) : daysBetween(canExplain ? 1 : 0, points.length - 1)),
     [split, points, timeframe],
   );
   const explainedDays = useMemo(() => {
-    if (!selection || timeframe === "1D" || points.length === 0) return shownDays;
+    if (!selection || timeframe === "1D" || timeframe === "All" || points.length === 0) return shownDays;
     if (timeframe === "5D") return split.status === "ready" ? split.days.filter((day) => day.date === dayOf(points[selection.to])) : [];
     return selection.from === selection.to ? daysBetween(selection.from, selection.to) : daysBetween(selection.from + 1, selection.to);
   }, [selection, shownDays]);
@@ -262,11 +266,7 @@ export function ChartView({ stock }: ChartViewProps) {
     const bottom = (PADDING.top + plotHeight).toFixed(1);
     const area = `${d} L ${(PADDING.left + plotWidth).toFixed(1)},${bottom} L ${PADDING.left.toFixed(1)},${bottom} Z`;
 
-    const ticks: { price: number; y: number }[] = [];
-    for (let i = 0; i <= 4; i++) {
-      const p = effectiveMin + (i / 4) * effectiveRange;
-      ticks.push({ price: p, y: sy(p) });
-    }
+    const ticks = stepsBetween(effectiveMin, effectiveMin + effectiveRange).map((price) => ({ price, y: sy(price) }));
 
     const labels: { text: string; x: number }[] = [];
     // Fewer time labels on narrow charts so they never collide
@@ -381,6 +381,21 @@ export function ChartView({ stock }: ChartViewProps) {
   // On a normal day the headlines about a company are only noise
   const isNewsworthy = split.status === "too-new" || explainedDays.some((day) => Math.abs(day.own) >= 2 * day.usual);
 
+  const company = companyName(stock.name);
+  const suggest = (label: string, question: string, example: string): Suggestion => ({ label, prompt: stockPrompt(company, stock.symbol, question), example: `${stock.symbol}/${example}` });
+  const suggestions: Suggestion[] = [
+    ...(move && explainedDays.length <= ASKABLE_DAYS
+      ? [{ label: "What happened?", prompt: movePrompt({ symbol: stock.symbol, name: company, split: addUp(explainedDays), from: explainedDays[0].from, to: lastDay, benchmarks: move.benchmarks }) }]
+      : []),
+    ...(isFund(stock)
+      ? [suggest("What’s in it?", "What does this fund hold, what does it cost each year, and what is it most exposed to?", "overview")]
+      : [
+          suggest("What does it do?", "What does the company sell, where does most of its money come from, and what keeps competitors away?", "overview"),
+          suggest("What could go wrong?", "What are the biggest risks to the business right now, most serious first?", "risks"),
+          suggest("What’s next?", "What has the company said it will do over the next few years, and what would have to go right?", "next"),
+        ]),
+  ];
+
   const summary =
     points.length > 1
       ? `${stock.symbol} over ${timeframeLong}: from ${formatPrice(baselinePrice)} to ${formatPrice(
@@ -460,26 +475,6 @@ export function ChartView({ stock }: ChartViewProps) {
           </div>
       </header>
 
-      <section aria-label="Why it moved" class="flex shrink-0 flex-col">
-      {move && (
-        <MoveHeadline
-          move={move}
-          dividends={split.status === "ready" ? split.dividends.reduce((sum, paid) => (paid.date > explainedDays[0].from && paid.date <= lastDay ? sum + paid.amount : sum), 0) / firstPrice : 0}
-          newsLink={selection ? newsLink(companyName(stock.name), explainedDays[0].date, lastDay) : undefined}
-          onCopyLink={timeframe === "5D" ? undefined : () => void copyLink()}
-        />
-      )}
-      {split.status === "failed" && canExplain && <p class="shrink-0 pb-4 text-sm text-ink-muted">Some prices are missing, so this move can’t be split right now. Try again in a minute.</p>}
-      {split.status === "fund" && isBroadFund(stock) && <p class="shrink-0 pb-4 text-sm text-ink-muted">This fund holds most of a stock market, so its moves are the market’s own.</p>}
-      {split.status === "too-new" && canExplain && (
-        <p class="shrink-0 pb-4 text-sm text-ink-muted">{companyName(stock.name)} hasn’t traded for a year yet, so its moves can’t be split.</p>
-      )}
-      {!selection && timeframe === "1D" && isNewsworthy && (
-        <div class="shrink-0 pb-4 empty:hidden">
-          <Headlines yahooSymbol={formatYahooSymbol(stock.symbol, stock.sector, stock.currency)} company={companyName(stock.name)} />
-        </div>
-      )}
-
       <div
         ref={containerRef}
         tabIndex={points.length > 0 ? 0 : -1}
@@ -501,7 +496,7 @@ export function ChartView({ stock }: ChartViewProps) {
         onKeyDown={onKeyDown}
         onBlur={() => setHoveredIndex(null)}
         style={{ touchAction: "pan-y" }}
-        class="relative flex h-60 shrink-0 sm:h-[clamp(240px,36vh,420px)] cursor-crosshair select-none items-center justify-center overflow-hidden rounded-lg border border-line"
+        class="relative flex h-60 shrink-0 sm:h-[clamp(240px,42vh,480px)] cursor-crosshair select-none items-center justify-center overflow-hidden rounded-lg border border-line"
       >
         {summary && (
           <p id={`chart-summary-${stock.symbol}`} class="sr-only">
@@ -637,7 +632,7 @@ export function ChartView({ stock }: ChartViewProps) {
             aria-live="polite"
           >
             <div class="text-ink-subtle tabular-nums">
-              {canExplain || timeframe === "5Y" ? hoveredPoint.dateStr : `${hoveredPoint.dateStr}, ${hoveredPoint.timeStr}`}
+              {canExplain || timeframe === "5Y" || timeframe === "All" ? hoveredPoint.dateStr : `${hoveredPoint.dateStr}, ${hoveredPoint.timeStr}`}
             </div>
             <div class="mt-0.5 text-sm font-semibold tabular-nums text-ink">
               {formatPrice(hoveredPoint.price)} <span class="text-2xs font-normal text-ink-subtle">{currency}</span>
@@ -671,16 +666,7 @@ export function ChartView({ stock }: ChartViewProps) {
         </p>
       )}
 
-      {move && (
-        <MoveParts move={move}>
-          {explainedDays.length <= ASKABLE_DAYS && (
-            <AskWhy request={{ symbol: stock.symbol, name: companyName(stock.name), split: addUp(explainedDays), from: explainedDays[0].from, to: lastDay, benchmarks: move.benchmarks }} />
-          )}
-        </MoveParts>
-      )}
-      </section>
-
-      <dl class="mt-5 grid shrink-0 grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4">
+      <dl class="mt-4 grid shrink-0 grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4">
         {stats.map(([name, value]) => (
           <div key={name}>
             <dt class={label}>{name}</dt>
@@ -688,6 +674,38 @@ export function ChartView({ stock }: ChartViewProps) {
           </div>
         ))}
       </dl>
+
+      <section aria-label="Why it moved" class="mt-7 flex shrink-0 flex-col">
+      {move && (
+        <MoveHeadline
+          move={move}
+          dividends={split.status === "ready" ? split.dividends.reduce((sum, paid) => (paid.date > explainedDays[0].from && paid.date <= lastDay ? sum + paid.amount : sum), 0) / firstPrice : 0}
+          newsLink={selection ? newsLink(companyName(stock.name), explainedDays[0].date, lastDay) : undefined}
+          onCopyLink={timeframe === "5D" ? undefined : () => void copyLink()}
+        />
+      )}
+      {split.status === "failed" && canExplain && <p class="shrink-0 pb-4 text-sm text-ink-muted">Some prices are missing, so this move can’t be split right now. Try again in a minute.</p>}
+      {split.status === "fund" && isBroadFund(stock) && <p class="shrink-0 pb-4 text-sm text-ink-muted">This fund holds most of a stock market, so its moves are the market’s own.</p>}
+      {split.status === "too-new" && canExplain && (
+        <p class="shrink-0 pb-4 text-sm text-ink-muted">{companyName(stock.name)} hasn’t traded for a year yet, so its moves can’t be split.</p>
+      )}
+      {!selection && timeframe === "1D" && isNewsworthy && (
+        <div class="shrink-0 pb-4 empty:hidden">
+          <Headlines yahooSymbol={formatYahooSymbol(stock.symbol, stock.sector, stock.currency)} company={companyName(stock.name)} />
+        </div>
+      )}
+      {move && <MoveParts move={move} />}
+      </section>
+
+      <AskGemini
+        title={`Ask about ${companyName(stock.name)}`}
+        scope={`${stock.symbol}/${explainedDays[0]?.from}/${lastDay}`}
+        placeholder={`What does ${stock.symbol} make most of its money from?`}
+        suggestions={suggestions}
+        promptFor={(question) => stockPrompt(companyName(stock.name), stock.symbol, question)}
+      >
+        Sends the question and the company’s name to Google.
+      </AskGemini>
       <p class="mt-3 shrink-0 text-xs text-ink-subtle">Quotes and charts from Yahoo Finance. Prices in {currency}.</p>
     </div>
   );

@@ -32,7 +32,7 @@ export function ImportDialog() {
     try {
       const { rows, ignored, shorts, foreign, unread, unclearDate } = readTrades(contents, dayFirst);
       setHasNames(rows.some((row) => row.company));
-      const built = await buildTrades(rows);
+      const built = await buildTrades(rows, new Date(), [...new Set(store.ownTrades.value.map((trade) => trade.symbol))]);
       setIncluded(new Set());
       setAdds(true);
       setCountsRepeats(false);

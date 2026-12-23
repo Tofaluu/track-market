@@ -25,5 +25,5 @@ export const segment = (active: boolean) =>
     active ? "bg-raised-hover text-ink" : "text-ink-subtle hover:text-ink"
   }`;
 
-/** Small uppercase label for stat tiles and table headers. */
-export const label = "text-2xs font-medium uppercase tracking-[0.06em] text-ink-subtle";
+/** For stat names and table headers. */
+export const label = "text-xs font-normal text-ink-subtle";

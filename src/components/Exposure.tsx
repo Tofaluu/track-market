@@ -27,7 +27,7 @@ export function Exposure({ holdings }: { holdings: PortfolioMoves["holdings"] })
   return (
     <section aria-labelledby="exposure-heading" class="mt-4">
       <h3 id="exposure-heading" class="text-sm font-semibold text-ink">
-        What it rides on
+        What moves it
       </h3>
       <p class="mt-1 max-w-prose text-sm leading-relaxed text-ink-muted">
         {percent(top.share)} of the daily swings in what you own come from {topName}

@@ -331,3 +331,34 @@ it("reads Wealthsimple's monthly statement", () => {
   );
   expect(rows).toMatchObject([{ date: "2025-03-04", symbol: "XEQT", trade_type: "BUY", quantity: 10.5, price: 32.5, currency: "CAD" }]);
 });
+
+it("sells the shares when a company is bought for cash", () => {
+  const { rows } = readTrades("Run Date,Action,Symbol,Quantity,Price ($),Amount ($)\n03/04/2022,YOU BOUGHT ACTIVISION (ATVI) (Cash),ATVI,10,80,-800\n10/13/2023,MERGER MER PAYOUT ACTIVISION (ATVI) (Cash),ATVI,-10,,950");
+  expect(rows).toMatchObject([{ trade_type: "BUY" }, { symbol: "ATVI", trade_type: "SELL", quantity: 10, price: 95 }]);
+});
+
+it("reads shares moved between brokers from Interactive Brokers' own table", () => {
+  const { rows } = readTrades(
+    'Trades,Header,DataDiscriminator,Asset Category,Currency,Symbol,Date/Time,Quantity,T. Price\nTrades,Data,Order,Stocks,USD,NVDA,"2025-06-12, 10:01:02",10,144.1\nTransfers,Header,Asset Category,Currency,Symbol,Date,Type,Direction,Xfer Company,Xfer Account,Qty,Xfer Price,Market Value\nTransfers,Data,Stocks,USD,KO,2025-02-03,ACATS,In,--,1,25,--,1500\nTransfers,Data,Total,,,,,,,,,,1500',
+  );
+  expect(rows).toMatchObject([{ symbol: "NVDA" }, { symbol: "KO", trade_type: "BUY", quantity: 25, isTransfer: true, date: "2025-02-03" }]);
+});
+
+it("doesn't call a cash sweep unreadable", () => {
+  expect(readTrades("Date,Action,Symbol,Quantity\n2025-03-04,Sweep in,VMFXX,500\n2025-03-04,Buy,KO,3").unread).toEqual([]);
+});
+
+it("joins shares bought on another exchange to the ones already here", async () => {
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+    const symbol = decodeURIComponent(String(url).split("/chart/")[1].split("?")[0]);
+    const timestamp = ["2025-01-06", "2025-03-04"].map((day) => Date.parse(`${day}T15:00:00Z`) / 1000);
+    const close = symbol === "USDCAD=X" ? [1.4, 1.4] : symbol === "SHOP.TO" ? [140, 140] : [100, 100];
+    const meta = { regularMarketPrice: close[1], regularMarketTime: timestamp[1], exchangeTimezoneName: "America/New_York", longName: "Shopify Inc." };
+    return new Response(JSON.stringify({ chart: { result: [{ meta, timestamp, indicators: { quote: [{ close }] } }] } }));
+  });
+  const row = { date: "2025-03-04", symbol: "SHOP", trade_type: "SELL" as const, quantity: 5, price: 100, currency: "USD" as const };
+  const alone = (await buildTrades([row], new Date("2026-01-05"))).trades[0].symbol;
+  const [here] = (await buildTrades([{ ...row, trade_type: "BUY", price: 140, currency: "CAD" }], new Date("2026-01-05"))).trades;
+  expect(here.symbol).not.toBe(alone);
+  expect((await buildTrades([row], new Date("2026-01-05"), [here.symbol])).trades[0].symbol).toBe(here.symbol);
+});

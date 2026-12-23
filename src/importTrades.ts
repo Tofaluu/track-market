@@ -107,6 +107,8 @@ function transferSide(action: string, quantity: number): Trade["trade_type"] {
 
 /** Shares handed out in a merger or spin-off, as brokers and Robinhood's codes put it */
 const HANDED_OUT = /^(soff|mrgs)$|\bspin-?\s?off\b|\bmerger\b/i;
+/** Shares taken away for cash when a company is bought */
+const BOUGHT_OUT = /\b(merger|tender|buy-?out|acquisition|takeover|redemption)\b/i;
 const GRANT = /\b(stock plan activity|restricted stock|rsus?|vest(ed|ing)?|(stock|share) (award|grant))\b/i;
 /** Lines that mention shares without moving any */
 const NOT_SHARES = /^(spl|spr|cdiv|mdiv|slip|dtax|afee)$|\b(divid|interest|split|tax|fee|adr|credit|lending|lent|option|assigned|exercis|deposit|withdraw|cash|margin)/i;
@@ -144,6 +146,19 @@ function fromSentences(cells: string[][]): string[][] {
     ["Date", "Symbol", "Action", "Quantity", "Amount", "Currency"],
     ...trades.map(({ row, found }) => (found ? [found[4] ?? row[date], found[1], found[2], found[3], row[amount] ?? "", row[currency] ?? ""] : [row[date] ?? "", "", row[description] ?? "", "", "", ""])),
   ];
+}
+
+/** Interactive Brokers lists shares moved between brokers in a table of their own. */
+function movedIn(cells: string[][], dayFirst: boolean): ImportRow[] {
+  const header = cells.find((row) => row[0] === "Transfers" && row[1] === "Header")?.map(squash);
+  if (!header) return [];
+  const [kind, currency, symbol, date, direction, quantity] = ["assetcategory", "currency", "symbol", "date", "direction", "qty"].map((name) => header.indexOf(name));
+  return cells.flatMap((row): ImportRow[] => {
+    if (row[0] !== "Transfers" || row[1] !== "Data" || !/^stocks?$/i.test(row[kind] ?? "")) return [];
+    const [day, shares] = [dateIn(row[date] ?? "", dayFirst), Math.abs(numberIn(row[quantity]))];
+    if (!day || !(shares > 0) || !/^(in|out)$/i.test(row[direction] ?? "") || !/^(CAD|USD)$/.test(row[currency] ?? "")) return [];
+    return [{ date: day, symbol: row[symbol].toUpperCase().replace(/[ /]/, "."), trade_type: /^in$/i.test(row[direction]) ? "BUY" : "SELL", quantity: shares, currency: row[currency] as Currency, isTransfer: true }];
+  });
 }
 
 export function readTrades(text: string, readsDayFirst = false): { rows: ImportRow[]; ignored: number; shorts: number; foreign: string[]; unread: string[]; unclearDate?: string } {
@@ -208,12 +223,15 @@ export function readTrades(text: string, readsDayFirst = false): { rows: ImportR
     const actions = says.map((at) => (row[at] ?? "").replace(/_/g, " "));
     const isTransfer = actions.some((action) => TRANSFER.test(action)) && !actions.some((action) => /^(you )?(buy|bought|sell|sold)\b/i.test(action));
     const isGrant = actions.some((action) => GRANT.test(action) || (HANDED_OUT.test(action) && number("quantity") > 0)) && actions.every((action) => sideOf(action) === null);
-    const trade_type = isTransfer || isGrant ? transferSide(actions.join(" "), number("quantity")) : actionColumns.length === 0 ? (number("quantity") < 0 ? "SELL" : "BUY") : (says.map((i) => sideOf(row[i] ?? "")).find((side) => side !== null) ?? null);
+    const isBoughtOut = !isTransfer && number("quantity") < 0 && Math.abs(number("amount")) > 0 && actions.some((action) => BOUGHT_OUT.test(action)) && actions.every((action) => sideOf(action) === null);
+    const trade_type = isBoughtOut ? "SELL" : isTransfer || isGrant ? transferSide(actions.join(" "), number("quantity")) : actionColumns.length === 0 ? (number("quantity") < 0 ? "SELL" : "BUY") : (says.map((i) => sideOf(row[i] ?? "")).find((side) => side !== null) ?? null);
     // Schwab writes the day it settled first: "07/02/2025 as of 07/01/2025"
     const date = dateIn(cell("date").replace(/^.* as of /i, ""), dayFirst);
     const company = nameAt < 0 ? undefined : row[nameAt]?.trim();
     if (company && /\b(call|put)s?\b.*\d/i.test(company)) return [];
     const symbol = company ? NAMED : cell("symbol").toUpperCase().replace(/^(TSX|TSE|NYSE|NASDAQ):/, "").replace(/^\./, "").replace(/[ /]/, ".").replace(/^DLR[.-]U(\.TO)?$/, "DLR.U");
+    // Money-market funds are where brokers park cash, not something anyone picked
+    if (/^[A-Z]{3}XX$/.test(symbol)) return [];
     // The option's own name, as in GM250321C50 or GM 250321C00050000
     const option = /^-?([A-Z]{1,6})\s*\d{6}[CP]\d/.exec(cell("symbol").trim().toUpperCase())?.[1];
     if (option && date) {
@@ -225,8 +243,6 @@ export function readTrades(text: string, readsDayFirst = false): { rows: ImportR
       return [];
     }
     if (!trade_type || !date || !(quantity > 0) || !/^[A-Z0-9.^-]{1,12}$/.test(symbol)) return [];
-    // Money-market funds are where brokers park cash, not something anyone picked
-    if (/^[A-Z]{3}XX$/.test(symbol)) return [];
     if (/^[A-Z]{3}$/i.test(cell("currency")) && !/^(CAD|USD)$/i.test(cell("currency"))) {
       foreign.add(`${symbol} (bought in ${cell("currency").toUpperCase()}, and only US and Canadian listings are covered)`);
       return [];
@@ -294,6 +310,7 @@ export function readTrades(text: string, readsDayFirst = false): { rows: ImportR
     }
     shorted.splice(0, shorted.length, ...shorted.filter((move) => move.symbol !== symbol));
   }
+  if (isStatement && header[0] !== "Transfers") rows.push(...movedIn(cells, dayFirst));
   if (rows.length === 0) throw new Error("No buys or sells were found in that file.");
   return { rows, ignored: cells.length - headerAt - 1 - rows.length - shorts - foreign.size - unread.length, shorts, foreign: [...foreign], unread, unclearDate };
 }
@@ -366,7 +383,7 @@ function candidatesFor({ symbol, currency }: ImportRow): Candidate[] {
 }
 
 /** Words that say what kind of share it is, not whose */
-const SHARE_WORDS = /\b(class [a-z]|cl-? ?[a-z]|com(mon)?( (stock|shares?))?|ordinary|ord|sub(ordinate)?( vtg| voting)?|sv|mv|shs|shares|units?|new|inc|corp(oration)?|ltd|limited|co|plc|adr|n\/a)\b\.?/gi;
+const SHARE_WORDS = /\b(class [a-z]|cl-? ?[a-z]|com(mon)?( (stock|shares?))?|ordinary|ord|sub(ordinate)?( vtg| voting)?|svs?|mv|shs|shares|units?|new|inc|corp(oration)?|ltd|limited|co|plc|adr|n\/a)\b\.?/gi;
 
 /** How statements shorten company names, which Yahoo's search doesn't follow */
 const SHORTENED: Record<string, string> = {
@@ -401,8 +418,11 @@ async function lettersOf(company: string, currency?: Currency): Promise<string |
 const FAR_OFF = 0.2;
 const RETRY_MS = 1200;
 
-/** Works out which stock each row means, and what it cost in both currencies. */
-export async function buildTrades(rows: ImportRow[], now = new Date()): Promise<Imported> {
+/**
+ * Works out which stock each row means, and what it cost in both currencies. `owned` is what's here already, so shares of the same company bought on another
+ * exchange join them.
+ */
+export async function buildTrades(rows: ImportRow[], now = new Date(), owned: string[] = []): Promise<Imported> {
   const skipped = new Set<string>();
   const unpriced = new Set<string>();
   const today = now.toISOString().slice(0, 10);
@@ -561,10 +581,15 @@ export async function buildTrades(rows: ImportRow[], now = new Date()): Promise<
   );
 
   // The same shares can be bought in Toronto and sold in New York. A receipt or a namesake isn't the same share.
+  const here = owned.filter((symbol) => !symbol.endsWith(GONE));
+  await Promise.all(here.filter((symbol) => !histories.has(symbol)).map(async (symbol) => histories.set(symbol, await fetchDailyHistory(formatYahooSymbol(symbol), "10y"))));
   for (const trade of trades) {
     const name = histories.get(trade.symbol)?.name;
-    const twin = name && getStockExpectedCurrency(trade.symbol) === "USD" && trades.find((other) => getStockExpectedCurrency(other.symbol) === "CAD" && histories.get(other.symbol)?.name === name);
-    if (twin) trade.symbol = twin.symbol;
+    if (!name || here.includes(trade.symbol)) continue;
+    const currency = getStockExpectedCurrency(trade.symbol);
+    const isTwin = (symbol: string) => histories.get(symbol)?.name === name && getStockExpectedCurrency(symbol) !== currency;
+    const twin = here.find(isTwin) ?? (currency === "USD" ? trades.find((other) => isTwin(other.symbol))?.symbol : undefined);
+    if (twin) trade.symbol = twin;
   }
   const splits = Object.fromEntries([...histories].map(([symbol, { splits: found }]) => [symbol, found]));
   if (trades.length === 0) throw new Error("None of those trades could be matched to a US or Canadian stock.");
