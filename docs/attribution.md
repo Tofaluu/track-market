@@ -84,9 +84,11 @@ The app replays the past year with today's holdings and splits each day as above
 
 The bound holds for looking again and again from one starting day. It does not hold for a stretch someone dragged out because it looked good, so nothing is judged there. Every dollar put in counts the same, whatever it grew to: weighting days by the balance would let winners pick their own weights.
 
+The odds are for the companies' average day, and the dollars are what the days compounded to. A very jumpy stock can beat its sector on the average day and still lose money, because a 50% fall needs a 100% rise to undo. When the two point different ways, no odds are given.
+
 ### Against blind picks
 
-"You against blind picks" replaces each of your companies with a random one from a list of 5 to 16 in the same sector fund, for the same money and the same days. Funds are left out. The lists are companies that are well known *today*, so they leave out the ones that failed, and the crowd does better than a real one would have.
+The dots replace each of your companies with a random one from a list of 5 to 16 in the same sector fund, for the same money and the same days. Funds are left out. The lists are companies that are well known *today*, so they leave out the ones that failed, and the crowd does better than a real one would have.
 
 It draws 1,000 times. Two companies can leave fewer ways to pick than that, so then it goes through every one. With a single company there is nothing to draw, so it lists what the same money would have made in each of the others.
 
@@ -110,5 +112,6 @@ If any price can't be loaded, including a sector fund's, nothing is shown. Leavi
 - **A stock's own page follows its price**, so an ex-dividend day shows a small drop of its own there. Dividends are given beside it.
 - **New listings start unexplained.** A split needs about six months of prices, so what a stock did before that is shown as "Too early to split" and not credited to the company.
 - **Leaning funds aren't the market.** Funds of a whole market count as the market. Ones that lean one way, like the Nasdaq 100 or small companies, are split into the market and their own part.
+- **World funds hide some currency.** A fund like VT or XEQT holds stocks in dozens of currencies, and all of its movement counts as the market. Canadian funds holding only US stocks, like VFV, do have their US dollar part taken out, unless they hedge it.
 - **Some sectors have no fund.** Canadian telecoms are compared with the market alone, and the app says so. Canadian healthcare and consumer companies are compared with worldwide funds.
 - **Bitcoin stands in for a sector** for Coinbase and Strategy, because they follow it more closely than any fund of companies.

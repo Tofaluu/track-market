@@ -70,6 +70,17 @@ describe("readTrades", () => {
     ]);
   });
 
+  it("knows a short sale by Interactive Brokers' codes, and names what it can't cover", () => {
+    const { rows, shorts, foreign } = readTrades(
+      "Trades,Header,DataDiscriminator,Asset Category,Currency,Symbol,Date/Time,Quantity,T. Price,Comm/Fee,Code\n" +
+        'Trades,Data,Order,Stocks,USD,TSLA,"2025-06-12, 10:00:00",-10,320,-1,O\nTrades,Data,Order,Stocks,USD,TSLA,"2025-06-20, 10:00:00",10,310,-1,C\n' +
+        'Trades,Data,Order,Stocks,USD,KO,"2025-06-12, 10:00:00",10,70,-1,O;P\nTrades,Data,Order,Stocks,USD,KO,"2025-06-20, 10:00:00",-10,71,-1,C\nTrades,Data,Order,Stocks,EUR,SAP,"2025-06-20, 10:00:00",5,250,-1,O',
+    );
+    expect(rows.map((row) => [row.symbol, row.trade_type])).toEqual([["KO", "BUY"], ["KO", "SELL"]]);
+    expect(shorts).toBe(2);
+    expect(foreign).toEqual([expect.stringContaining("SAP (bought in EUR")]);
+  });
+
   it("leaves out both halves of a short sale", () => {
     const file = readTrades("Date,Symbol,Action,Quantity\n2025-06-12,AAPL,Sell Short,5\n2025-06-20,AAPL,Buy to Cover,5\n2025-06-20,SH,YOU BOUGHT PROSHARES SHORT S&P500,3");
     expect(file.rows).toMatchObject([{ symbol: "SH", trade_type: "BUY" }]);
@@ -108,6 +119,23 @@ describe("readTrades", () => {
 
 describe("buildTrades", () => {
   afterEach(() => vi.restoreAllMocks());
+
+  it("sells what the file shows, when a sale is for more, and carries old trades in", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+      const symbol = decodeURIComponent(String(url).split("/chart/")[1].split("?")[0]);
+      if (/\.TO$/.test(symbol)) return new Response("{}", { status: 404 });
+      const timestamp = ["2016-06-01", "2025-01-06"].map((day) => Date.parse(`${day}T15:00:00Z`) / 1000);
+      const events = String(url).includes("range=max") ? { splits: { a: { date: Date.parse("2015-05-05T15:00:00Z") / 1000, numerator: 2, denominator: 1 } } } : undefined;
+      const close = symbol === "USDCAD=X" ? [1.3, 1.4] : [50, 60];
+      const meta = { regularMarketPrice: close[1], regularMarketTime: timestamp[1], exchangeTimezoneName: "America/New_York" };
+      return new Response(JSON.stringify({ chart: { result: [{ meta, timestamp, events, indicators: { quote: [{ close }] } }] } }));
+    });
+    const row = (date: string, trade_type: "BUY" | "SELL", quantity: number) => ({ date, symbol: "KO", trade_type, quantity, price: 60, currency: "USD" as const });
+    // 50 shares, doubled by a split from before the daily prices start
+    const { trades, skipped } = await buildTrades([row("2014-03-03", "BUY", 50), row("2025-01-06", "SELL", 104.312)], new Date("2026-01-05"));
+    expect(trades).toMatchObject([{ quantity: 100, usd: 50, warning: expect.stringContaining("before the prices start") }, { trade_type: "SELL", quantity: expect.closeTo(100, 9) }]);
+    expect(skipped).toEqual(["4.312 KO (sold more than the file shows being bought)"]);
+  });
 
   it("finds a company under the letters it has now, but only for trades from before the change", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
@@ -152,7 +180,7 @@ describe("buildTrades", () => {
     expect(of("SPLT").map((trade) => trade.usd)).toEqual([48, 25]);
     expect(of("PEP")[0].warning).toContain("closed at 12.00 USD");
     expect(trades).toHaveLength(4);
-    expect(skipped).toEqual(["NOPE (no prices: taken over, delisted, or not a US or Canadian stock)", "KO (sold more than the file shows being bought)"]);
+    expect(skipped).toEqual(["NOPE (no prices: taken over, delisted, or not a US or Canadian stock)", "3 KO (sold more than the file shows being bought)"]);
   });
 
   it("tells AT&T from Telus by the price paid, and puts weekend dates on the last trading day", async () => {

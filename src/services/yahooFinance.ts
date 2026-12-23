@@ -214,6 +214,15 @@ export function fetchDailyHistory(yahooSymbol: string, range: "2y" | "10y"): Pro
   return history;
 }
 
+/** Every split a stock has ever had, for trades older than the daily prices go. Null when they can't be loaded. */
+export async function fetchAllSplits(yahooSymbol: string): Promise<StockSplit[] | null> {
+  const result = await fetchChart(yahooSymbol, "range=max&interval=3mo&events=split", 8000);
+  if (!result) return null;
+  return Object.values<any>(result.events?.splits ?? {})
+    .filter((split) => isRealSplit(split.numerator, split.denominator))
+    .map((split) => ({ date: tradingDay(split.date, result.meta.exchangeTimezoneName), ratio: split.numerator / split.denominator }));
+}
+
 export type Listing = { symbol: string; name: string; sector: string; exchange: string; currency: Currency };
 
 const CANADIAN_EXCHANGES = new Set(["TOR", "VAN", "NEO", "CNQ"]);

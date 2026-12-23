@@ -13,6 +13,8 @@ const PURCHASES: Record<Currency, [symbol: string, dollars: number][]> = {
 };
 export const sampleSymbols = (currency: Currency) => PURCHASES[currency].map(([symbol]) => symbol);
 
+const REASONS: Record<string, string> = { NVDA: "Everyone building AI needs their chips.", XOM: "Oil demand will outlast the forecasts." };
+
 const HELD_FOR_DAYS = 182;
 
 export async function buildSampleTrades(currency: Currency, now = new Date()): Promise<Trade[] | null> {
@@ -44,6 +46,7 @@ export async function buildSampleTrades(currency: Currency, now = new Date()): P
       quantity: Math.floor(dollars / (currency === "CAD" ? price : usd)),
       price,
       usd,
+      reason: REASONS[symbol],
     };
   });
 }

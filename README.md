@@ -18,7 +18,7 @@
 - **Puts you among 1,000 people who picked blindly.** Each one put the same money in the same sectors on the same days, but drew the companies at random. One dot each, and a line where you landed.
 - **Warns you before you double up.** Before you buy, it says how much the stock moves with what you already own, and what it would do to your biggest bet.
 - **Shows what you're really betting on.** Six stocks can still be one bet. It works out how much of your daily swings come from the market, each sector and each company, and what a 10% market drop would usually do to you.
-- **Follows up on every trade.** What each stock did after you bought or sold it, and how much of that was the company.
+- **Follows up on every trade.** What each stock did after you bought or sold it, and how much of that was the company. Write down why you're buying, and it tells you later whether the company proved you right or the market just carried it.
 - **Works on your real trades.** Import the CSV your broker exports, in US or Canadian dollars. Splits, spin-offs and dividends are handled, and every price is checked against what the stock really traded at that day, which also tells AT&T from Telus. Money goes in on the days your trades needed it. The file stays in your browser. Or practise with $100,000, buying today or on any past date.
 - **Links to an explanation.** Copy a link to any stretch of a chart, and it opens on the same days with the same split.
 - **Shares a portfolio without giving it away.** The link holds percentages only: no amounts, no stock names, and nothing is stored on a server.
@@ -61,7 +61,7 @@ flowchart LR
 - **The parts must add up.** A test buys and sells two stocks in two currencies over 300 days and checks that the parts equal the account's gain to the cent.
 - **The market calendar is worked out, not looked up.** [`marketHours.ts`](src/marketHours.ts) covers New York holidays and early closes, tested against the exchange's published 2026 and 2027 calendars.
 - **No made-up numbers.** Rows show a placeholder until a real price arrives, and a portfolio missing one price shows an error rather than a wrong total. Yahoo leaves the newest day out of its daily history until the next morning, so it's filled in from the live quote.
-- **No server of my own.** It's a static site. Signed-in trades are checked and settled by a Postgres trigger. The browser supplies the trade price, which is fine for paper money but wouldn't be for real money.
+- **No server of my own.** It's a static site. Signed-in trades are checked and settled by a Postgres trigger. The browser supplies the trade price, which is fine for paper money but wouldn't be for real money. The trigger and the proxy live in their own dashboards and aren't in this repo yet.
 
 Built with Preact, Signals, TypeScript, Vite and Tailwind CSS. The charts are hand-written SVG. [`DESIGN.md`](DESIGN.md) has the visual rules.
 

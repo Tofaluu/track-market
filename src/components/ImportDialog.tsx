@@ -25,8 +25,9 @@ export function ImportDialog() {
     setIsReading(true);
     setProblem("");
     try {
-      const { rows, ignored, shorts } = readTrades(contents);
-      setFound({ ...(await buildTrades(rows)), ignored, shorts });
+      const { rows, ignored, shorts, foreign } = readTrades(contents);
+      const built = await buildTrades(rows);
+      setFound({ ...built, skipped: [...foreign, ...built.skipped], ignored, shorts });
     } catch (error) {
       setProblem(error instanceof Error ? error.message : "That file couldn’t be read.");
     }

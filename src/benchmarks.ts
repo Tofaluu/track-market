@@ -100,6 +100,10 @@ export const isBroadFund = (stock: Pick<Stock, "symbol" | "name" | "sector">) =>
 /** Holds nothing but US dollars, and is mostly used to change money cheaply. */
 export const isDollarFund = (symbol: string) => symbol === "DLR.TO";
 
+/** Canadian funds of US stocks that don't hedge, so the US dollar moves them as much as it moves the stocks. */
+const US_IN_CANADA = new Set("VFV ZSP XUS VUN XUU HXS".split(" "));
+export const holdsDollars = (stock: Pick<Stock, "symbol" | "name" | "sector">) => isFund(stock) && US_IN_CANADA.has(stock.symbol.replace(/\.TO$/, ""));
+
 /** Nothing for funds: they hold many companies, so there is no single company's part to find. */
 export function benchmarksFor(stock: Pick<Stock, "symbol" | "name" | "sector" | "currency">): Benchmarks | null {
   if (isFund(stock)) return null;

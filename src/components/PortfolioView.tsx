@@ -181,7 +181,9 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
   const isWhole = startIndex < 0 && endIndex === last;
   // Any record has a lucky stretch in it, so a stretch someone chose says nothing about luck
   const verdict = isWhole && last >= MONTH_DAYS ? judge(rows.flatMap((row) => row.bets)) : null;
-  const isClear = verdict !== null && verdict.isClear && verdict.isAhead === parts.own > 0;
+  // The odds are for the average day. Big swings can still leave the total on the other side of zero.
+  const agrees = verdict !== null && verdict.isAhead === parts.own > 0;
+  const isClear = verdict !== null && verdict.isClear && agrees;
   // With every company sold, there is nothing more to learn from waiting
   const ownsCompanies = rows.some((row) => row.worth > 0 && holdings.some((holding) => holding.stock === row.stock && holding.isCompany));
   const spunOff = holdings.some((holding) => holding.hasSpinOff);
@@ -200,7 +202,7 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
       to: endDate,
       parts: { market: share(parts.market), sector: share(parts.sector), own: share(parts.own), currency: share(parts.currency), timing: share(parts.timing), unknown: share(parts.unknown) },
       versus: versus && share(versus),
-      chance: verdict && verdict.chance,
+      chance: verdict && agrees ? verdict.chance : null,
       yardstick: yardstickName.replace(".TO", ""),
       currency: store.currency.value,
       isSample: store.isSample.value,
@@ -287,15 +289,6 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
             />
           </div>
         )}
-        {verdict !== null && Math.abs(parts.own) >= 1 && (
-          <p class="mt-5 max-w-prose text-sm leading-relaxed text-ink-muted">
-            <strong class="font-semibold text-ink">{isClear ? "Hard to put down to luck." : verdict.chance < 0.05 ? parts.own < 0 ? "Probably not just bad luck, but not proven." : "Probably more than luck, but not proven." : parts.own < 0 ? "Could just be bad luck." : "Could just be good luck."}</strong> The
-            companies you picked {parts.own > 0 ? "added" : "cost you"} {formatMoney(Math.abs(parts.own))} beyond their markets and sectors. Chance alone would move them that far{" "}
-            {verdict.chance < 0.01 ? "less than 1%" : `about ${Math.round(verdict.chance * 100)}%`} of the time.
-            {!isClear && verdict.chance < 0.05 && " Anyone who keeps checking sees a number that small sooner or later."}
-            {!isClear && ownsCompanies && ` At this pace it would take ${verdict.yearsToTell === null ? `more than ${MOST_YEARS} years` : `about another ${yearsLabel(verdict.yearsToTell)}`} to tell.`}
-          </p>
-        )}
         {isRange && endIndex - startIndex >= MONTH_DAYS && (
           <p class="mt-5 text-sm text-ink-muted">Skill or luck is only judged since the start. Any record has a lucky stretch in it.</p>
         )}
@@ -328,7 +321,31 @@ function Portfolio({ moves }: { moves: PortfolioMoves }) {
         </section>
       )}
 
-      <RandomPickers moves={moves} />
+      <RandomPickers moves={moves}>
+        {verdict !== null && Math.abs(parts.own) >= 1 && (
+          <p class="mt-4 max-w-prose text-sm leading-relaxed text-ink-muted">
+            <strong class="font-semibold text-ink">
+              {!agrees
+                ? "Too close to luck to tell."
+                : isClear
+                  ? "Hard to put down to luck."
+                  : verdict.chance < 0.05
+                    ? parts.own < 0
+                      ? "Probably not just bad luck, but not proven."
+                      : "Probably more than luck, but not proven."
+                    : parts.own < 0
+                      ? "Could just be bad luck."
+                      : "Could just be good luck."}
+            </strong>{" "}
+            Without their markets and sectors, the companies you picked {parts.own > 0 ? "added" : "cost you"} {formatMoney(Math.abs(parts.own))}.{" "}
+            {agrees
+              ? `Chance alone would move them that far ${verdict.chance < 0.01 ? "less than 1%" : `about ${Math.round(verdict.chance * 100)}%`} of the time.`
+              : `Yet on an average day they did slightly ${verdict.isAhead ? "better" : "worse"} than their sectors. A few big swings made the difference.`}
+            {agrees && !isClear && verdict.chance < 0.05 && " Anyone who keeps checking sees a number that small sooner or later."}
+            {agrees && !isClear && ownsCompanies && ` At this pace it would take ${verdict.yearsToTell === null ? `more than ${MOST_YEARS} years` : `about another ${yearsLabel(verdict.yearsToTell)}`} to tell.`}
+          </p>
+        )}
+      </RandomPickers>
       <div class={`${segmented} mt-10 w-fit max-sm:w-full`} role="group" aria-label="Details">
         {DETAILS.filter(({ id }) => id !== "exposure" || hasExposure(holdings)).map(({ id, name }) => (
           <button key={id} type="button" aria-pressed={detail === id} onClick={() => setDetail(id)} class={`${segment(detail === id)} h-7 max-sm:flex-1`}>

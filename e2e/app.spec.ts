@@ -316,7 +316,7 @@ test("dividends count, and trades can be saved to a file", async ({ page }) => {
 
 test("a portfolio can be put among a thousand blind picks", async ({ page }) => {
   await openApp(page);
-  const pickers = page.getByRole("region", { name: /blind picks/ });
+  const pickers = page.getByRole("region", { name: "Skill or luck?" });
   await pickers.scrollIntoViewIfNeeded();
   await expect(pickers).toContainText(/Your companies did better than [\d,]+ of 1,000/);
   await expect(pickers.locator("circle")).toHaveCount(1000);
@@ -328,4 +328,11 @@ test("buying shows what it does to the bets already made", async ({ page }) => {
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Shares").fill("5");
   await expect(dialog.getByText(/^It moves .* what you already own\./)).toBeVisible();
+
+  await dialog.getByLabel("Why this company?").fill("Oil is coming back.");
+  await dialog.getByRole("button", { name: "Buy 5 XOM" }).click();
+  await page.getByRole("button", { name: /^Portfolio/ }).click();
+  await page.getByRole("button", { name: "Trades", exact: true }).click();
+  await expect(page.getByText("“Oil is coming back.”")).toBeVisible();
+  await expect(page.getByText(/“Everyone building AI.*(Right|Not) so far: NVIDIA itself (added|cost)/)).toBeVisible();
 });

@@ -33,6 +33,7 @@ function Row({ label, value, strong }: { label: string; value: string; strong?: 
 function TradeDialog({ stock, onClose }: { stock: Stock; onClose: () => void }) {
   const [tradeType, setTradeType] = useState<"BUY" | "SELL">("BUY");
   const [shares, setShares] = useState("1");
+  const [reason, setReason] = useState("");
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const today = tradingDay(Date.now() / 1000);
@@ -71,7 +72,7 @@ function TradeDialog({ stock, onClose }: { stock: Stock; onClose: () => void }) 
     setLoading(true);
     setErrorMsg("");
     const problem = await store
-      .placeTrade(stock, tradeType, numShares, pastFound ?? undefined)
+      .placeTrade(stock, tradeType, numShares, pastFound ?? undefined, tradeType === "BUY" ? reason.trim() : undefined)
       .catch(() => "The order didn’t go through. Try again.");
     setLoading(false);
     if (problem) setErrorMsg(problem);
@@ -167,6 +168,24 @@ function TradeDialog({ stock, onClose }: { stock: Stock; onClose: () => void }) 
           <Row label="Cash available" value={formatMoney(cash)} />
           <Row label="Shares owned" value={String(ownedShares)} />
         </dl>
+
+        {tradeType === "BUY" && !store.inAccount.value && (
+          <div class="space-y-1.5">
+            <label for="trade-reason" class="block text-sm font-medium text-ink-soft">
+              Why this company? <span class="font-normal text-ink-subtle">Optional</span>
+            </label>
+            <input
+              id="trade-reason"
+              value={reason}
+              maxLength={140}
+              autocomplete="off"
+              aria-describedby="reason-hint"
+              onInput={(e) => setReason((e.target as HTMLInputElement).value)}
+              class={`${input} h-9 w-full`}
+            />
+            <p id="reason-hint" class="text-xs text-ink-subtle">Your trades will show if the company proved you right, leaving out its market and sector.</p>
+          </div>
+        )}
 
         {tradeType === "BUY" && !isPast && <TradeEffect stock={stock} amount={price * numShares} />}
 

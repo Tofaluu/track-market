@@ -1,4 +1,5 @@
 // A thousand people who picked blindly, one dot each, and where this portfolio lands among them.
+import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { formatMoney } from "../format";
 import type { PortfolioMoves } from "../portfolio";
@@ -78,7 +79,8 @@ function Ranking({ name, yours, ranked }: { name: string; yours: number; ranked:
   );
 }
 
-export function RandomPickers({ moves }: { moves: PortfolioMoves }) {
+/** `children` says how likely the result is to be luck. */
+export function RandomPickers({ moves, children }: { moves: PortfolioMoves; children?: ComponentChildren }) {
   const [played, setPlayed] = useState<{ trades: PortfolioMoves["trades"]; result: PickersResult | "failed" | "loading" } | null>(null);
   const result = played?.trades === moves.trades ? played.result : null;
   const sectionRef = useRef<HTMLElement>(null);
@@ -106,7 +108,7 @@ export function RandomPickers({ moves }: { moves: PortfolioMoves }) {
   return (
     <section ref={sectionRef} aria-labelledby="pickers-heading" class="mt-8">
       <h3 id="pickers-heading" class="text-sm font-semibold text-ink">
-        {result && typeof result === "object" && result.ranked ? "Yours against others like it" : "You against blind picks"}
+        Skill or luck?
       </h3>
       {result && typeof result === "object" ? (
         <>
@@ -118,7 +120,7 @@ export function RandomPickers({ moves }: { moves: PortfolioMoves }) {
             </strong>{" "}
             {result.ranked
               ? "This is what the same money would have made in each, bought and sold on the same days."
-              : `Each dot put the same money in the same sectors on the same days, but ${result.isEveryWay ? "with other companies. This is every way to pick them" : "picked the companies at random"}.`}
+              : `Each dot put the same money in the same sectors on the same days, but ${result.isEveryWay ? "with other companies. This is every way to pick them" : "picked the companies at random"}. These are whole gains, the market’s part included.`}
           </p>
           {result.ranked ? (
             <Ranking name={moves.holdings.find((holding) => holding.isCompany && !result.leftOut.includes(holding.stock.symbol))!.stock.symbol} yours={result.yours} ranked={result.ranked} />
@@ -135,13 +137,14 @@ export function RandomPickers({ moves }: { moves: PortfolioMoves }) {
           <p class="mt-1 max-w-prose text-sm leading-relaxed text-ink-muted">
             {result === "failed"
               ? "Too few prices arrived to compare with."
-              : "The same money, in the same sectors, on the same days, with the companies picked at random. Did yours do any better?"}
+              : "Put your picks beside 1,000 people who put the same money in the same sectors on the same days, but picked the companies at random."}
           </p>
           <button type="button" disabled={result === "loading"} onClick={() => void play()} class={`${btn.secondary} ${size.sm} mt-3`}>
             {result === "loading" ? "Picking blindly…" : result === "failed" ? "Try again" : "Find out"}
           </button>
         </>
       )}
+      {children}
     </section>
   );
 }

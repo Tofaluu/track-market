@@ -10,6 +10,8 @@ import { dayLabel } from "./PortfolioChart";
 import { btn, size } from "./ui";
 
 const FIRST_SHOWN = 6;
+/** Under this much of what was paid, the company's own part says nothing about the reason for buying it */
+const TELLING = 0.03;
 export const shareCount = (shares: number) => shares.toLocaleString("en-US", { maximumFractionDigits: 4 });
 
 /** What a share from a trade is worth now, with the dividends it has paid since. */
@@ -58,6 +60,18 @@ export function TradeHistory({ holdings }: { holdings: PortfolioMoves["holdings"
                 <p class="text-xs text-ink-subtle">
                   <time dateTime={trade.created_at}>{dayLabel(dayOfTrade(trade), true)}</time>
                 </p>
+                {trade.reason && (
+                  <p class="mt-1 text-xs leading-relaxed text-ink-muted">
+                    “{trade.reason}”{" "}
+                    {next && (
+                      <span class="font-medium text-ink">
+                        {Math.abs(next.own) < TELLING * trade.price * trade.quantity
+                          ? `No answer yet: ${name} itself has barely moved, beyond its market and sector.`
+                          : `${next.own > 0 ? "Right so far" : "Not so far"}: ${name} itself ${next.own > 0 ? "added" : "cost"} ${formatMoney(Math.abs(next.own))}.`}
+                      </span>
+                    )}
+                  </p>
+                )}
               </div>
               {next && (
                 <p class="shrink-0 text-right text-xs tabular-nums text-ink-subtle">

@@ -489,7 +489,7 @@ class StockStore {
   }
 
   /** Buys or sells now, or on a past day at the price given. Returns what went wrong, or null. */
-  async placeTrade(stock: Stock, trade_type: Trade["trade_type"], quantity: number, past?: PastPrice & { splits: StockSplit[] }): Promise<string | null> {
+  async placeTrade(stock: Stock, trade_type: Trade["trade_type"], quantity: number, past?: PastPrice & { splits: StockSplit[] }, reason?: string): Promise<string | null> {
     const paid = past ?? this.priceNow(stock);
     if (paid === null) return "There’s no price for this stock yet.";
     const order = { symbol: stock.symbol, trade_type, quantity, price: paid.price };
@@ -500,7 +500,7 @@ class StockStore {
       if (error) return error.message;
       await this.loadAccountTrades();
     } else {
-      const trade = { id: crypto.randomUUID(), created_at: past ? `${past.date}T20:00:00.000Z` : new Date().toISOString(), ...order, usd: paid.usd };
+      const trade = { id: crypto.randomUUID(), created_at: past ? `${past.date}T20:00:00.000Z` : new Date().toISOString(), ...order, usd: paid.usd, ...(reason && { reason }) };
       const [adjusted] = tradesIn(this.currency.value, adjustForSplits([trade], { [stock.symbol]: past?.splits ?? [] }), this.rates.value);
       const problem = tradeProblem(this.trades.value, adjusted, this.isFunded.value ? Infinity : this.startingCash.value, this.paid.value);
       if (problem) return problem;

@@ -1,14 +1,14 @@
 // The portfolio's history, split day by day and holding by holding, for whichever screens show it.
 import { computed, effect, signal } from "@preact/signals";
 import { asHeld, splitDays, withDividends, type DailyClose, type DaySplit } from "./attribution";
-import { benchmarksFor, isBroadFund, isDollarFund, isFund } from "./benchmarks";
+import { benchmarksFor, isBroadFund, holdsDollars, isDollarFund, isFund } from "./benchmarks";
 import { ratesBetween } from "./currency";
 import type { ExposedHolding } from "./exposure";
 import { companyName } from "./format";
 import { dayOfTrade, type Payment, type Trade } from "./ledger";
 import { loadSplit } from "./loadSplit";
 import { holdingHistory, holdingMove, lookup, sameMoneyIn, totalOf, type HoldingDay, type HoldingMove, type MoneyParts } from "./portfolioMove";
-import { fetchDailyCloses, fetchDailyHistory, formatYahooSymbol } from "./services/yahooFinance";
+import { fetchDailyCloses, fetchDailyHistory, formatYahooSymbol, type DailyHistory } from "./services/yahooFinance";
 import { store } from "./state";
 import { getStockExpectedCurrency, type Currency, type Stock } from "./stocks";
 
@@ -86,6 +86,18 @@ async function splitOf(stock: Stock, closes: DailyClose[], range: Range, countsD
   return { days: market.length > 0 ? splitDays(closes, market).map((day) => ({ ...day, sector: day.own, own: 0, usual: Infinity })) : [], sector: companyName(stock.name) };
 }
 
+/** A fund priced in Canadian dollars, seen in the US dollars its stocks trade in. The last day uses the latest rate, as everywhere else. */
+function inDollars(history: DailyHistory, usdToCad: DailyClose[]): DailyHistory {
+  const rateOn = lookup(usdToCad);
+  const last = history.closes[history.closes.length - 1].date;
+  const rateAt = (date: string) => rateOn(date === last ? "9999" : date);
+  return {
+    ...history,
+    closes: history.closes.map(({ date, close }) => ({ date, close: close / rateAt(date) })),
+    dividends: history.dividends.map(({ date, amount }) => ({ date, amount: amount / rateAt(date) })),
+  };
+}
+
 /** A stock that isn't owned yet, ready to be put beside the ones that are. */
 export async function exposedStock(stock: Stock): Promise<Omit<ExposedHolding, "worth">> {
   const { closes, dividends } = await historyOf(stock, "2y");
@@ -149,11 +161,14 @@ export async function refreshPortfolio() {
   }
   const holdings = await Promise.all(
     stocks.map(async (stock, i) => {
+      const quoted = getStockExpectedCurrency(stock.symbol, stock.sector, stock.currency);
+      const native = holdsDollars(stock) ? "USD" : quoted;
+      const history = native === quoted ? histories[i] : inDollars(histories[i], usdToCad);
       // The database pays nothing out, so there a spin-off has to stay in the price
-      const { closes, dividends: paid } = countsDividends ? asHeld(histories[i]) : { closes: histories[i].closes, dividends: [] };
+      const { closes, dividends: paid } = countsDividends ? asHeld(history) : { closes: history.closes, dividends: [] };
       const grown = withDividends(closes, paid);
       const { days, sector } = await splitOf(stock, grown, range, countsDividends);
-      const rates = ratesBetween(getStockExpectedCurrency(stock.symbol, stock.sector, stock.currency), currency, usdToCad);
+      const rates = ratesBetween(native, currency, usdToCad);
       const latestPrice = closes[closes.length - 1].close * (rates ? rates[rates.length - 1].close : 1);
       const rateOn = rates && lookup(rates);
       const dividends = paid.map(({ date, amount }) => ({ date, amount: amount * (rateOn?.(date) ?? 1) }));
